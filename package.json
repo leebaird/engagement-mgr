@@ -27,7 +27,7 @@
     "argon2": "0.45.2",
     "fast-xml-parser": "5.12.1",
     "jose": "6.3.1",
-    "lucide-react": "1.89.0",
+    "lucide-react": "1.90.0",
     "marked": "18.4.1",
     "next": "16.5.2",
     "pdfkit": "0.21.0",
@@ -38,8 +38,8 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.2",
-    "@types/node": "26.6.11",
+    "@playwright/test": "1.66.0",
+    "@types/node": "26.6.12",
     "@types/pdfkit": "0.17.7",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
