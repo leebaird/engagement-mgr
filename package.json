@@ -27,7 +27,7 @@
     "argon2": "0.45.3",
     "fast-xml-parser": "5.12.1",
     "jose": "6.3.1",
-    "lucide-react": "1.92.0",
+    "lucide-react": "1.93.0",
     "marked": "18.4.2",
     "next": "16.5.2",
     "pdfkit": "0.21.0",
