@@ -27,9 +27,9 @@
     "argon2": "0.45.3",
     "fast-xml-parser": "5.12.1",
     "jose": "6.3.1",
-    "lucide-react": "1.92.0",
+    "lucide-react": "1.94.0",
     "marked": "18.4.2",
-    "next": "16.5.2",
+    "next": "16.5.3",
     "pdfkit": "0.21.0",
     "pg": "8.23.1",
     "react": "19.3.1",
@@ -46,7 +46,7 @@
     "oxlint": "1.98.0",
     "prisma": "7.10.1",
     "tsx": "4.23.16",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   },
   "overrides": {
     "postcss": "8.5.25",
