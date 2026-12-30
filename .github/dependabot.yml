@@ -20,3 +20,8 @@ updates:
       all-dependencies:
         patterns:
           - "*"
+    # Stay on Prisma 7; Prisma 8 requires a separate migration
+    ignore:
+      - dependency-name: "prisma"
+        update-types:
+          - "version-update:semver-major"
