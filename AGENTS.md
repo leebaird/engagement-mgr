@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Instructions for coding agents working on **Engagement Manager**, a web app for tracking offensive-security engagements. It stores **strictly confidential** client data: security is part of every task, not a separate pass.
+Instructions for coding agents working on **Engagement Manager**, a web app for tracking offensive-security engagements. It stores **strictly confidential** client data: security is part of every task, not a separate pass. **Every feature and fix must comply with the OWASP Top 10:2025** (section 2).
 
 ## Quick reference
 
@@ -45,9 +45,9 @@ These rules bias toward caution over speed; for trivial tasks, use judgment.
 
 **Define success, then verify.** Turn tasks into checks ("fix the bug" → a test that reproduces it, then passes). For multi-step work, state a short plan with a check per step. Finish with section 6.
 
-## 2. Security (OWASP Top 10:2025)
+## 2. Security: OWASP Top 10:2025 (mandatory)
 
-Use the [OWASP Top 10:2025](https://owasp.org/Top10/2025/) as a minimum checklist for every change. If unsure whether a change introduces a risk, say so before implementing.
+Engagement Manager must follow the [OWASP Top 10:2025](https://owasp.org/Top10/2025/) to stay secure. It is the minimum standard for **every** change — new features, bug fixes, refactors and dependency updates — not an optional review at the end. A change that introduces or leaves open one of these risks is not done, even if it works. If you are unsure whether a change introduces a risk, say so before implementing, and never weaken an existing control (auth check, validation, limit, rate limit, header, password policy) to make something work.
 
 **Required patterns**
 - **Authorize on the server, every time.** `src/proxy.ts` only redirects; every Server Action and route handler must enforce auth itself: `requireAuth()` (`src/lib/require-auth.ts`) for authenticated mutations, `requireAdminAuth()` + `isAdminError()` (`src/lib/require-admin.ts`) or an explicit database-backed role check for admin-only work. Hidden UI is not security.
@@ -56,7 +56,7 @@ Use the [OWASP Top 10:2025](https://owasp.org/Top10/2025/) as a minimum checklis
 - **Database access:** use the ORM, or `db.raw.sql\`…\`` whose interpolated values are bound as parameters. Never concatenate user input into SQL. Escape user input in LIKE/ILIKE patterns with `escapeLikePattern()` (`src/lib/like-pattern.ts`).
 - **File paths:** never pass user-controlled paths to `fs`. Screenshots are served only through `resolveUploadFilePath()` and only for filenames that exist as `Screenshot` rows.
 - **Shell commands:** `execFile` with argument arrays and explicit timeouts (`pg_dump`, `pg_restore`, `zip`); keep credentials out of argv and child environments.
-- **Client IP / rate limits:** don't trust `X-Forwarded-For` unless `TRUST_PROXY` is enabled behind a proxy that overwrites it (`src/lib/request-client-ip.ts`).
+- **Client IP / rate limits:** don't trust `X-Forwarded-For` unless `TRUST_PROXY` is enabled behind a proxy that overwrites it, and then only its right-most entry (`src/lib/request-client-ip.ts`); the app then listens on loopback only.
 - **Sessions & secrets:** `JWT_SECRET` ≥ 32 characters in production (`src/lib/jwt-secret.ts`), no hardcoded fallback outside development; `HttpOnly`, `SameSite=Lax` cookies.
 - **Passwords:** 16–128 characters with upper, lower, number and symbol — never weaken (`src/lib/auth/password.ts`); cap length before Argon2.
 - **CSP:** `src/proxy.ts` sets per-request nonces; keep the root layout dynamic (`connection()`).
@@ -78,7 +78,22 @@ Use the [OWASP Top 10:2025](https://owasp.org/Top10/2025/) as a minimum checklis
 | **A09 Security Logging and Alerting Failures** | Missing audit events; logging passwords, tokens, confidential finding text, or stack traces to clients |
 | **A10 Mishandling of Exceptional Conditions** | Partial evidence writes; transactions without rollback; unbounded parser/render failures; returning success after failed persistence |
 
-**For each feature change:** identify the OWASP categories it touches; validate input server-side; confirm auth on every new mutation path; for uploads/downloads allowlist types, cap sizes and validate resolved paths; for admin/destructive operations require explicit confirmation in the UI and an admin check on the server.
+**When creating a feature**
+1. Before coding, name the OWASP categories the feature touches (use the table above) and how each is handled.
+2. Enforce authorization in every new Server Action and route handler; check ownership of the records it reads or changes (A01).
+3. Validate and bound all input on the server: Zod schemas, length and size caps, allowlisted types and values (A05, A06).
+4. Use the ORM or `db.raw.sql` parameters — never string-built SQL, shell commands or file paths (A05).
+5. Keep confidential data out of responses, logs, caches and Client Components; responses with engagement data are private and `no-store` (A02, A09).
+6. Make multi-step writes transactional, and fail visibly instead of reporting success after a failed write (A10).
+7. Record security-relevant actions with the existing audit events, without confidential content (A09).
+8. For uploads and downloads, allowlist types, cap sizes and validate resolved paths; for admin or destructive operations, require explicit confirmation in the UI and an admin check on the server.
+9. Add tests for the security behaviour (unauthorized user refused, invalid input rejected), not only the happy path.
+
+**When fixing a bug or vulnerability**
+1. Find the root cause, and check whether the same pattern exists elsewhere (other actions, routes, pages) — fix every instance, not only the reported one.
+2. Add a regression test that fails before the fix; for a security fix, add an assertion to `src/lib/security-regressions.test.ts` when the protection is a code pattern that could silently disappear.
+3. Keep the fix inside the existing controls: never disable auth, validation, rate limits or CSP to make a fix work.
+4. Report any OWASP risk you notice outside the task instead of leaving it unmentioned.
 
 **Destructive operations:** never run a database reset, restore, wipe or delete-all against a real database without explicit written approval from the user. Use isolated fixtures (`reporting_tests`). When asked for a security review, check Server Actions, route handlers, auth/session code, uploads and backup/restore — not only the edited file.
 
@@ -164,6 +179,7 @@ Before calling UI work done: primary actions use `<a>` / `<Link>` / `<form actio
 
 - `npm run typecheck`, `npm run lint` and `npm test` pass.
 - For database, auth, report or upload changes: `npm run test:reporting` and `npm run test:browser` against `reporting_tests`.
+- Every change: confirm it meets section 2 (OWASP Top 10:2025) — auth, validation, injection, data exposure and error handling.
 - For security-sensitive changes: `npm run build` and `npm audit`, and re-read section 2.
 - The dev server log shows no new errors, and the change was exercised in the app where practical.
 - `git status` shows no stray or orphaned files.
