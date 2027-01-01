@@ -1,5 +1,6 @@
-import { marked, type Token, type MarkedToken } from 'marked';
+import type { Token, MarkedToken } from 'marked';
 import { createElement, type ReactNode } from 'react';
+import { lexFindingMarkdown } from '@/lib/markdown-lex';
 
 function renderTokens(tokens: Token[], depth = 0): ReactNode {
   if (depth > 16) return 'Content nesting limit reached.';
@@ -88,11 +89,13 @@ function renderTokens(tokens: Token[], depth = 0): ReactNode {
 }
 
 export function FindingMarkdown({ text }: { text: string }) {
+  const value = text.slice(0, 10000);
   let content: ReactNode;
   try {
-    content = renderTokens(marked.lexer(text.slice(0, 10000), { gfm: true }));
+    const tokens = lexFindingMarkdown(value);
+    content = tokens ? renderTokens(tokens) : <p>{value}</p>;
   } catch {
-    content = <p>{text.slice(0, 10000)}</p>;
+    content = <p>{value}</p>;
   }
   return <div className="finding-markdown">{content}</div>;
 }

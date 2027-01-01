@@ -73,6 +73,27 @@ describe('security boundary regressions', () => {
     assert.ok(action.indexOf('assertScreenshotQuota({') < action.indexOf('writeFile(temporaryPath'));
   });
 
+  it('lexes finding Markdown only through the delimiter-bounded helper', async () => {
+    for (const path of ['src/components/FindingMarkdown.tsx', 'src/lib/report-pdf.ts']) {
+      const source = await repositoryFile(path);
+      assert.match(source, /lexFindingMarkdown\(/);
+      assert.equal(source.includes('marked.lexer'), false);
+    }
+  });
+
+  it('uses one Argon2 cost everywhere and upgrades older hashes on login', async () => {
+    const password = await repositoryFile('src/lib/auth/password.ts');
+    const login = await repositoryFile('src/lib/auth/login-service.ts');
+    assert.equal(password.includes('NODE_ENV'), false);
+    assert.match(login, /passwordHashNeedsUpgrade\(user\.passwordHash\)/);
+    assert.match(login, /where\(\{ id: user\.id, passwordHash: user\.passwordHash \}\)/);
+  });
+
+  it('listens on loopback by default when proxy headers are trusted', async () => {
+    const runner = await repositoryFile('scripts/run-next.mjs');
+    assert.match(runner, /listenHost\(hostResult\.value, nextEnvValue\('TRUST_PROXY'/);
+  });
+
   it('does not make login availability depend on a global request budget', async () => {
     const limiter = await repositoryFile('src/lib/auth/login-rate-limit.ts');
     assert.equal(limiter.includes('login:global'), false);

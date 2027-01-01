@@ -71,7 +71,7 @@ export function readinessIssues(
   }
   if (
     Object.values(content).some((value) =>
-      /\{\{[^}]+\}\}|\[INSERT\b|\bTODO\b|\bTBD\b/i.test(value)
+      /\{\{[^{}]+\}\}|\[INSERT\b|\bTODO\b|\bTBD\b/i.test(value)
     )
   ) {
     issues.push('Unresolved template placeholders.');

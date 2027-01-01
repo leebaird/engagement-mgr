@@ -4,6 +4,9 @@ import { headers } from 'next/headers';
  * When the app sits behind a reverse proxy that overwrites client IP headers,
  * set TRUST_PROXY=1 (or true/yes). Without that, X-Forwarded-For / X-Real-IP
  * are ignored so clients cannot bypass rate limits by spoofing those headers.
+ * With it, only the right-most X-Forwarded-For entry (the address the proxy
+ * saw) is used: entries to its left can be supplied by the client when the
+ * proxy appends rather than overwrites.
  */
 export function isTrustProxyEnabled(env: NodeJS.Dict<string> = process.env): boolean {
   const value = env.TRUST_PROXY?.trim().toLowerCase();
@@ -21,7 +24,8 @@ export function resolveClientIp(options: {
   }
 
   if (options.forwardedFor) {
-    return options.forwardedFor.split(',')[0]?.trim() || 'unknown';
+    const entries = options.forwardedFor.split(',').map((entry) => entry.trim());
+    return entries.findLast(Boolean) || 'unknown';
   }
 
   return options.realIp?.trim() || 'unknown';

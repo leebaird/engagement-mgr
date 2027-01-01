@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import * as argon2 from 'argon2';
+
 import {
+  ARGON2_OPTIONS,
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
+  passwordHashNeedsUpgrade,
   runPasswordVerification,
   validatePasswordComplexity,
 } from './password';
@@ -46,5 +50,18 @@ describe('password verification capacity', () => {
     assert.equal((await first).status, 'completed');
     assert.equal((await second).status, 'completed');
     assert.equal(capacity.active, 0);
+  });
+});
+
+describe('password hash cost', () => {
+  it('flags hashes made with another cost for upgrade', async () => {
+    const current = await argon2.hash('Correct-Horse-9!', ARGON2_OPTIONS);
+    const older = await argon2.hash('Correct-Horse-9!', {
+      type: argon2.argon2id,
+      memoryCost: 2 ** 14,
+      timeCost: 2,
+    });
+    assert.equal(passwordHashNeedsUpgrade(current), false);
+    assert.equal(passwordHashNeedsUpgrade(older), true);
   });
 });

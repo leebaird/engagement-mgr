@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { FindingMarkdown } from '@/components/FindingMarkdown';
 import { findingContentSchema, readinessIssues, mayReview } from './reporting';
 import { generateReportPdf } from './report-pdf';
+import { lexFindingMarkdown, MAX_MARKDOWN_EMPHASIS_DELIMITERS } from './markdown-lex';
 import { normalizeScreenshot } from './normalize-screenshot';
 import type { Queryable } from './db';
 import {
@@ -140,6 +141,25 @@ describe('reporting security and content', () => {
     assert.match(html, /&lt;script&gt;/);
     assert.doesNotMatch(html, /<script|<img|href=|src=/);
     assert.match(html, /<pre><code>GET \/test/);
+  });
+  it('checks brace-heavy imported text for placeholders in linear time', () => {
+    const braces = '{'.repeat(20_000);
+    const started = performance.now();
+    const issues = readinessIssues({ ...content, observation: braces, remediation: braces }, ['Evidence']);
+    assert.ok(performance.now() - started < 250, 'placeholder check took too long');
+    assert.deepEqual(issues, []);
+    assert.deepEqual(readinessIssues({ ...content, observation: '{{{host}}}' }, ['Evidence']), [
+      'Unresolved template placeholders.',
+    ]);
+  });
+  it('shows text with excessive emphasis delimiters as plain text without slow Markdown parsing', () => {
+    const text = '_***a'.repeat(2000);
+    const started = performance.now();
+    const html = renderToStaticMarkup(createElement(FindingMarkdown, { text }));
+    assert.ok(performance.now() - started < 250, 'Markdown rendering took too long');
+    assert.equal(html, `<div class="finding-markdown"><p>${text}</p></div>`);
+    assert.equal(lexFindingMarkdown('*'.repeat(MAX_MARKDOWN_EMPHASIS_DELIMITERS + 1)), null);
+    assert.notEqual(lexFindingMarkdown('**bold** and _em_'), null);
   });
   it('produces a real PDF from structured data with no active links', async () => {
     const pdf = await generateReportPdf(

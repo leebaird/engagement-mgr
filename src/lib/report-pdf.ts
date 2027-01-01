@@ -1,8 +1,9 @@
 import PDFDocument from 'pdfkit';
-import { marked, type Token, type MarkedToken } from 'marked';
+import type { Token, MarkedToken } from 'marked';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { FindingContent } from '@/lib/reporting';
+import { lexFindingMarkdown } from '@/lib/markdown-lex';
 
 export type ReportData = {
   title: string;
@@ -123,7 +124,11 @@ export async function generateReportPdf(
       doc.moveDown(0.4);
     }
   };
-  const text = (value: string) => blocks(marked.lexer(value, { gfm: true }));
+  const text = (value: string) => {
+    const tokens = lexFindingMarkdown(value);
+    if (tokens) blocks(tokens);
+    else doc.text(value, { lineGap: 2 }).moveDown(0.4);
+  };
   try {
     doc.addPage();
     doc

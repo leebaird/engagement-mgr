@@ -134,7 +134,7 @@ chmod 600 .env
 |----------|----------|-------|
 | `DATABASE_URL` | Yes | PostgreSQL connection string. Prisma uses the `schema=public` query parameter. Backup and restore use an owner-only temporary pgpass file so the password is not placed in subprocess arguments. |
 | `JWT_SECRET` | Yes in production | Must be at least **32 characters**. The app refuses to start in production without it. Rotating this invalidates all existing sessions. |
-| `TRUST_PROXY` | No | Set to `1` (or `true`) only when the app is behind a reverse proxy that **overwrites** `X-Forwarded-For` / `X-Real-IP` and `X-Forwarded-Host`. Login origin checks use `X-Forwarded-Host` when present in this mode; it must contain one public host, including a non-default port when used. Otherwise the proxy must preserve the public `Host` header. This is the required production topology for accurate per-source login limits. When unset, headers are ignored to prevent spoofing and login uses a higher one-minute shared fallback budget so one client cannot impose a 15-minute global lockout. |
+| `TRUST_PROXY` | No | Set to `1` (or `true`) only when the app is behind a reverse proxy that **overwrites** `X-Forwarded-For` / `X-Real-IP` and `X-Forwarded-Host`. Login origin checks use `X-Forwarded-Host` when present in this mode; it must contain one public host, including a non-default port when used. Otherwise the proxy must preserve the public `Host` header. This is the required production topology for accurate per-source login limits. Only the right-most `X-Forwarded-For` entry (the address the proxy saw) is used. With this set, `npm start` and `npm run dev` listen on `127.0.0.1` unless given `-H <address>`, so clients cannot bypass the proxy and forge these headers. When unset, headers are ignored to prevent spoofing and login uses a higher one-minute shared fallback budget so one client cannot impose a 15-minute global lockout. |
 | `ALLOWED_DEV_ORIGINS` | No | **Development only.** Extra hostnames allowed to load `/_next` assets (comma-separated). The server’s current LAN IPv4 addresses are allowed automatically. Use this for a stable DNS name. Production builds ignore this. |
 | `UPLOADS_DIR` | No | Folder for evidence screenshots; defaults to `uploads/` in the application root (relative paths resolve from there). Each database needs its own folder: screenshot cleanup deletes files its database does not reference. The browser suite uses `.browser-test-uploads/`. |
 
@@ -257,7 +257,7 @@ Startup prints both a loopback URL and this machine’s LAN address:
 - Network:       http://192.168.1.20:3000
 ```
 
-`npm run dev` and `npm start` bind `0.0.0.0` so the Network URL works on the LAN. Treat LAN access as lab-only on a trusted network. Dev mode is not hardened for the public internet.
+`npm run dev` and `npm start` bind `0.0.0.0` so the Network URL works on the LAN (`127.0.0.1` when `TRUST_PROXY` is set). Treat LAN access as lab-only on a trusted network. Dev mode is not hardened for the public internet.
 
 If you open the app by **hostname** (not IP) and the remote browser is a blank white page, add that name to `.env` and restart:
 
@@ -313,6 +313,7 @@ ALLOWED_DEV_ORIGINS=dev.office.example
 - [ ] `JWT_SECRET` is at least 32 characters and not committed to git
 - [ ] `NODE_ENV=production` is set for the running process
 - [ ] HTTPS is configured; HTTP redirects to HTTPS
+- [ ] With `TRUST_PROXY`, the app port is reachable only from the reverse proxy (the default `127.0.0.1` bind, or a firewall when using `-H`)
 - [ ] Database user has no `CREATEDB` or superuser privileges
 - [ ] `uploads/` is on persistent disk and included in backups
 - [ ] `backups/` is on persistent disk if admins use Backup

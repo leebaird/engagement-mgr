@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { lanIPv4Addresses } from './lan-ipv4.mjs';
+import { listenHost, nextEnvValue } from './listen-host.mjs';
 
 const mode = process.argv[2];
 if (mode !== 'dev' && mode !== 'start') {
@@ -34,7 +35,11 @@ function takeFlag(argv, names) {
 const portResult = takeFlag(extra, ['-p', '--port']);
 const hostResult = takeFlag(portResult.remaining, ['-H', '--hostname']);
 const port = portResult.value || process.env.PORT || '3000';
-const hostname = hostResult.value || '0.0.0.0';
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const hostname = listenHost(hostResult.value, nextEnvValue('TRUST_PROXY', mode, root));
+if (!hostResult.value && hostname === '127.0.0.1') {
+  console.error('TRUST_PROXY is set: listening on 127.0.0.1 only, for a reverse proxy on this host. Pass -H <address> to listen elsewhere.');
+}
 const forwarded = hostResult.remaining;
 const lan = lanIPv4Addresses();
 
@@ -54,7 +59,7 @@ function rewriteListenBanner(text) {
   return out;
 }
 
-const nextBin = resolve(dirname(fileURLToPath(import.meta.url)), '../node_modules/.bin/next');
+const nextBin = resolve(root, 'node_modules/.bin/next');
 const child = spawn(nextBin, [mode, '-H', hostname, '-p', String(port), ...forwarded], {
   stdio: ['inherit', 'pipe', 'inherit'],
   env: { ...process.env, FORCE_COLOR: process.env.FORCE_COLOR ?? '1' },

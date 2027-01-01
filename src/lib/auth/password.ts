@@ -76,16 +76,20 @@ export async function verifyAgainstDummyHash(password: string): Promise<'complet
   return result.status;
 }
 
-const isProduction = process.env.NODE_ENV === 'production';
+/**
+ * One cost in every environment: stored hashes and the login dummy hash must
+ * cost the same, or verification time reveals which usernames exist.
+ */
+export const ARGON2_OPTIONS = {
+  type: argon2.argon2id,
+  memoryCost: 2 ** 16, // 64 MB
+  timeCost: 3,
+} satisfies argon2.HashOptions;
 
-export const ARGON2_OPTIONS: argon2.HashOptions = isProduction
-  ? {
-      type: argon2.argon2id,
-      memoryCost: 2 ** 16, // 64 MB – strong for production
-      timeCost: 3,
-    }
-  : {
-      type: argon2.argon2id,
-      memoryCost: 2 ** 14, // 16 MB – much faster for development
-      timeCost: 2,
-    };
+/** True when a stored hash was made with other parameters than ARGON2_OPTIONS. */
+export function passwordHashNeedsUpgrade(passwordHash: string): boolean {
+  return argon2.needsRehash(passwordHash, {
+    memoryCost: ARGON2_OPTIONS.memoryCost,
+    timeCost: ARGON2_OPTIONS.timeCost,
+  });
+}
