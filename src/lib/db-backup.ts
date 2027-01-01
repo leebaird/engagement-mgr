@@ -20,7 +20,7 @@ import { pipeline } from 'node:stream/promises';
 import { Readable, Transform } from 'node:stream';
 import { dirname, join, resolve } from 'path';
 import { tmpdir } from 'os';
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import { getPgToolsConnection } from '@/lib/require-admin';
 import { prepareDefaultAdminUser } from '@/lib/seed-default-admin';
 import { APPLICATION_SETTING_ID } from '@/lib/highlight-color';
@@ -367,6 +367,36 @@ async function runPgDump(destination: string, workDirectory: string): Promise<vo
   await chmod(destination, 0o600);
 }
 
+/** Thrown when a backup predates the Prisma 8 upgrade and cannot be restored. */
+export class UnsupportedBackupVersionError extends Error {
+  constructor() {
+    super(
+      'This backup was created by an older version of Engagement Manager (Prisma 7) and cannot be restored. ' +
+        'Create a new backup with this version.'
+    );
+    this.name = 'UnsupportedBackupVersionError';
+  }
+}
+
+/** A pg_restore table-of-contents entry for the table in which Prisma 8 records the database's contract signature. */
+const PRISMA_SIGNATURES_TOC_ENTRY = /^\d+; \d+ \d+ TABLE prisma signatures\b/m;
+
+/** Whether a pg_restore table of contents comes from a database Prisma 8 manages. Backups taken on Prisma 7 have no `prisma.signatures` table. */
+export function isPrisma8DumpContents(tableOfContents: string): boolean {
+  return PRISMA_SIGNATURES_TOC_ENTRY.test(tableOfContents);
+}
+
+async function assertRestorableDump(dumpPath: string): Promise<void> {
+  const { stdout } = await execFileAsync('pg_restore', ['--list', dumpPath], {
+    env: subprocessEnvironment(),
+    timeout: DATABASE_COMMAND_TIMEOUT_MS,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (!isPrisma8DumpContents(stdout)) {
+    throw new UnsupportedBackupVersionError();
+  }
+}
+
 async function runPgRestore(dumpPath: string, workDirectory: string): Promise<void> {
   await withPgPass(workDirectory, async (connectionUrl, environment) => {
     await execFileAsync(
@@ -536,6 +566,7 @@ export async function importDatabaseArchive(archive: Buffer): Promise<void> {
       await extractBackupArchive(archive, workDirectory);
       const backupDirectory = join(workDirectory, BACKUP_FOLDER);
       const databaseDump = join(backupDirectory, 'database.dump');
+      await assertRestorableDump(databaseDump);
       const preparedUploads = await prepareUploadsDirectory(join(backupDirectory, 'uploads'));
       await runWithUploadsReplacement(preparedUploads, () =>
         runPgRestore(databaseDump, workDirectory)
@@ -551,25 +582,29 @@ export async function deleteAllDatabaseData(defaultAdminPassword?: string): Prom
 
   await withUploadsMaintenanceLock(async () =>
     runWithUploadsReplacement(await prepareUploadsDirectory(), () =>
-      prisma.$transaction(
+      db.transaction(
         async (transaction) => {
-          await transaction.$executeRawUnsafe(`
-            DO $$ DECLARE r RECORD;
-            BEGIN
-              FOR r IN (
-                SELECT tablename FROM pg_tables
-                WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'
-              ) LOOP
-                EXECUTE format('TRUNCATE TABLE %I.%I RESTART IDENTITY CASCADE', 'public', r.tablename);
-              END LOOP;
-            END $$;
-          `);
-          await transaction.user.create({ data: admin.data });
-          await transaction.applicationSetting.create({
-            data: { id: APPLICATION_SETTING_ID, highlightColor: 'Pink' },
+          // Only the application's tables in "public": Prisma 8 keeps its migration state in the "prisma" schema.
+          await transaction.execute(
+            transaction.raw.sql`
+              DO $$ DECLARE r RECORD;
+              BEGIN
+                FOR r IN (
+                  SELECT tablename FROM pg_tables
+                  WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'
+                ) LOOP
+                  EXECUTE format('TRUNCATE TABLE %I.%I RESTART IDENTITY CASCADE', 'public', r.tablename);
+                END LOOP;
+              END $$;
+            `.affectedCount().build()
+          );
+          await transaction.orm.public.User.create(admin.data);
+          await transaction.orm.public.ApplicationSetting.create({
+            id: APPLICATION_SETTING_ID,
+            highlightColor: 'Pink',
           });
         },
-        { maxWait: 5_000, timeout: 30_000 }
+        { timeout: 30_000 }
       )
     )
   );

@@ -1,17 +1,17 @@
 import { expect, type BrowserContext, type Page } from '@playwright/test';
-import { PrismaClient } from '@prisma/client';
-import { PrismaPg } from '@prisma/adapter-pg';
+import postgres from '@prisma/orm-postgres/runtime';
 import { SignJWT } from 'jose';
 import { join } from 'node:path';
+import { contract } from '../../src/lib/db';
 import { BROWSER_TEST_UPLOADS_DIR } from './uploads-dir';
 
 export const browserTestUploadsPath = join(process.cwd(), BROWSER_TEST_UPLOADS_DIR);
 
-/** Each spec owns its client so one spec's $disconnect cannot affect another. */
-export function createTestDatabase(): PrismaClient {
-  return new PrismaClient({
-    adapter: new PrismaPg({ connectionString: process.env.REPORTING_TEST_DATABASE_URL! }),
-  });
+export type TestDatabase = ReturnType<typeof createTestDatabase>;
+
+/** Each spec owns its client so one spec's close() cannot affect another. */
+export function createTestDatabase() {
+  return postgres({ contract, url: process.env.REPORTING_TEST_DATABASE_URL! });
 }
 
 const secret = new TextEncoder().encode(
@@ -26,15 +26,13 @@ export type TestUser = {
 
 /** Sign the user in by minting a server-side session and its cookie directly. */
 export async function authenticate(
-  db: PrismaClient,
+  db: TestDatabase,
   context: BrowserContext,
   user: TestUser
 ) {
-  const session = await db.session.create({
-    data: {
-      userId: user.id,
-      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
-    },
+  const session = await db.orm.public.Session.create({
+    userId: user.id,
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000),
   });
   const token = await new SignJWT({
     sessionId: session.id,

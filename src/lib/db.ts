@@ -1,20 +1,33 @@
-import { PrismaClient } from '@prisma/client';
 import { Pool } from 'pg';
-import { PrismaPg } from '@prisma/adapter-pg';
+import postgres from '@prisma/orm-postgres/runtime';
+import { contractFromJson } from '@prisma/orm-postgres/static';
+import type { Contract } from '@/prisma/contract';
+import contractJson from '@/prisma/contract.json' with { type: 'json' };
 
 const connectionString = process.env.DATABASE_URL;
 
+export const contract = contractFromJson<Contract>(contractJson);
+
+function createDatabase(pgPool: Pool) {
+  return postgres({ contract, pg: pgPool });
+}
+
+export type Database = ReturnType<typeof createDatabase>;
+export type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
+/** The query members shared by the client and a transaction. */
+export type Queryable = Database | Transaction;
+
 const globalForDatabase = global as unknown as {
   pool?: Pool;
-  prisma?: PrismaClient;
+  db?: Database;
 };
 
 const pool = globalForDatabase.pool ?? new Pool({ connectionString });
-const prisma = globalForDatabase.prisma ?? new PrismaClient({ adapter: new PrismaPg(pool) });
+const db = globalForDatabase.db ?? createDatabase(pool);
 
 if (process.env.NODE_ENV !== 'production') {
   globalForDatabase.pool = pool;
-  globalForDatabase.prisma = prisma;
+  globalForDatabase.db = db;
 }
 
-export { pool, prisma };
+export { db, pool };

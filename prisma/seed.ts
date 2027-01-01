@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { pool, prisma } from '../src/lib/db';
+import { db, pool } from '../src/lib/db';
 import {
   generateTemporaryAdminPassword,
   seedDefaultAdminUser,
@@ -18,9 +18,7 @@ async function main() {
   );
   try {
     await lockClient.query('SELECT pg_advisory_lock($1::integer)', [1_394_517_093]);
-    const existingAdmin = await prisma.user.findUnique({
-      where: { username: 'admin' },
-    });
+    const existingAdmin = await db.orm.public.User.where({ username: 'admin' }).first();
 
     if (!existingAdmin) {
       const password = generateTemporaryAdminPassword();
@@ -40,8 +38,7 @@ async function main() {
       console.log('Admin user already exists, skipping...');
     }
 
-    await prisma.applicationSetting.upsert({
-      where: { id: APPLICATION_SETTING_ID },
+    await db.orm.public.ApplicationSetting.upsert({
       create: { id: APPLICATION_SETTING_ID, highlightColor: 'Pink' },
       update: {},
     });
@@ -58,10 +55,12 @@ async function main() {
 
 main()
   .then(async () => {
-    await prisma.$disconnect();
+    await db.close();
+    await pool.end();
   })
   .catch(async (e) => {
     console.error(e);
-    await prisma.$disconnect();
+    await db.close();
+    await pool.end();
     process.exit(1);
   });

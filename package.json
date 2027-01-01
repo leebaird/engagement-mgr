@@ -3,12 +3,12 @@
   "private": true,
   "license": "MIT",
   "engines": {
-    "node": "^22.12.0 || >=24.0.0"
+    "node": ">=26.0.0"
   },
   "scripts": {
-    "predev": "prisma generate",
+    "predev": "prisma contract emit",
     "dev": "node scripts/run-next.mjs dev",
-    "build": "prisma generate && next build",
+    "build": "prisma contract emit && next build",
     "start": "node scripts/run-next.mjs start",
     "test": "node --import tsx --test --experimental-test-isolation=none \"src/**/*.test.ts\"",
     "test:reporting": "node --import tsx --test --experimental-test-isolation=none tests/reporting.integration.ts",
@@ -17,14 +17,18 @@
     "lint:fix": "oxlint --fix",
     "typecheck": "rm -rf .next/types .next/dev/types && next typegen && tsc --noEmit",
     "audit": "npm audit",
-    "db:migrate": "prisma migrate deploy",
+    "db:migrate": "node --import tsx scripts/adopt-prisma7-database.ts && prisma db migrate --no-advance-ref",
     "db:restore": "node --import tsx scripts/restore-backup.ts",
-    "db:seed": "prisma db seed"
+    "db:seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
-    "@prisma/adapter-pg": "7.10.1",
-    "@prisma/client": "7.10.1",
+    "@prisma/orm-family-sql": "8.0.1",
+    "@prisma/orm-framework": "8.0.1",
+    "@prisma/orm-postgres": "8.0.1",
+    "@prisma/orm-target-postgres": "8.0.1",
+    "@prisma/orm-toolchain": "8.0.1",
     "argon2": "0.45.3",
+    "dotenv": "17.4.2",
     "fast-xml-parser": "5.12.2",
     "jose": "6.3.1",
     "lucide-react": "1.96.0",
@@ -35,26 +39,19 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "sharp": "0.35.6",
+    "temporal-polyfill": "1.0.9",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",
     "@types/node": "26.6.12",
     "@types/pdfkit": "0.17.7",
+    "@types/pg": "8.23.1",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "oxlint": "1.99.0",
-    "prisma": "7.10.1",
+    "prisma": "8.0.2",
     "tsx": "4.23.16",
     "typescript": "7.1.2"
-  },
-  "overrides": {
-    "postcss": "8.5.25",
-    "@hono/node-server": "2.0.12",
-    "nanoid": "3.3.18",
-    "deepmerge-ts": "8.0.1",
-    "mysql2": "3.24.3",
-    "fast-uri": "3.1.9",
-    "source-map-js": "1.2.2"
   }
 }

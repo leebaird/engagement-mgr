@@ -1,5 +1,5 @@
 'use server';
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 import { rename, unlink, writeFile } from 'fs/promises';
 import { dirname, join } from 'path';
@@ -38,6 +38,8 @@ import {
 } from '@/lib/screenshot-storage';
 import { assertFindingCreationCapacity } from '@/lib/finding-capacity';
 import { logAuditEvent } from '@/lib/audit-log';
+import { reportFindingIds } from '@/lib/report-service';
+import { escapeLikePattern } from '@/lib/like-pattern';
 
 export type FindingTemplateMatch = {
   id: string;
@@ -56,22 +58,12 @@ export async function searchFindingsByTitle(query: string): Promise<FindingTempl
   const parsed = findingSearchQuerySchema.safeParse(query);
   if (!parsed.success || !parsed.data) return [];
 
-  const findings = await prisma.finding.findMany({
-    where: {
-      title: { contains: parsed.data, mode: 'insensitive' },
-    },
-    select: {
-      id: true,
-      title: true,
-      category: true,
-      severity: true,
-      background: true,
-      remediation: true,
-      supportingData: true,
-    },
-    orderBy: { title: 'asc' },
-    take: 10,
-  });
+  const findings = await db.orm.public.Finding
+    .where((f) => f.title.ilike(`%${escapeLikePattern(parsed.data)}%`))
+    .select('id', 'title', 'category', 'severity', 'background', 'remediation', 'supportingData')
+    .orderBy((f) => f.title.asc())
+    .limit(10)
+    .all();
 
   return findings.map((f) => ({
     id: f.id,
@@ -125,13 +117,6 @@ export async function createFinding(_prevState: unknown, formData: FormData) {
       remediation: string;
       supportingData: string;
       engagementId?: string;
-      engagementContext?: {
-        create: {
-          engagementId: string;
-          observation: string | null;
-          affectedHosts: string | null;
-        };
-      };
     } = {
       title,
       category,
@@ -143,18 +128,24 @@ export async function createFinding(_prevState: unknown, formData: FormData) {
 
     if (engagementId) {
       findingData.engagementId = engagementId;
-      findingData.engagementContext = {
-        create: {
-          engagementId,
-          observation: observation || null,
-          affectedHosts: affectedHosts || null,
-        },
-      };
     }
 
-    await prisma.$transaction(async (tx) => {
+    await db.transaction(async (tx) => {
       await assertFindingCreationCapacity(tx, engagementId, 1);
-      await tx.finding.create({ data: { ...findingData, authorId: auth.userId } });
+      await tx.orm.public.Finding.create({
+        ...findingData,
+        authorId: auth.userId,
+        ...(engagementId
+          ? {
+              engagementContext: (context) =>
+                context.create({
+                  engagementId,
+                  observation: observation || null,
+                  affectedHosts: affectedHosts || null,
+                }),
+            }
+          : {}),
+      });
     });
   } catch (e) {
     if (e instanceof WorkflowError) return { error: e.message };
@@ -239,13 +230,12 @@ export async function updateFinding(id: string, _prevState: unknown, formData: F
     if (engagementId) data.engagementId = engagementId;
 
     let scopedEngagementId: string | null = null;
-    await prisma.$transaction(async tx => {
+    await db.transaction(async tx => {
       await changeFinding(tx, idParsed.data, version.data, auth.userId, 'Finding edited', async existing => {
         if (engagementId && engagementId !== existing.engagementId) throw new WorkflowError('Finding does not belong to this engagement.');
         scopedEngagementId = existing.engagementId;
-        await tx.finding.update({ where: { id: idParsed.data }, data: { ...data, authorId: auth.userId } });
-        if (engagementScoped && scopedEngagementId) await tx.engagementFindingContext.upsert({
-          where: { findingId: idParsed.data },
+        await tx.orm.public.Finding.where({ id: idParsed.data }).updateFirst({ ...data, authorId: auth.userId });
+        if (engagementScoped && scopedEngagementId) await tx.orm.public.EngagementFindingContext.upsert({
           create: {
             engagementId: scopedEngagementId,
             findingId: idParsed.data,
@@ -257,6 +247,7 @@ export async function updateFinding(id: string, _prevState: unknown, formData: F
             observation: observation || null,
             affectedHosts: affectedHosts || null,
           },
+          conflictOn: ['findingId'],
         });
       });
     });
@@ -314,13 +305,8 @@ export async function deleteFinding(id: string) {
   try {
     const finding = await withUploadsMaintenanceLock(async () => {
       const [screenshots, record] = await Promise.all([
-        prisma.screenshot.findMany({
-          where: { findingId: idParsed.data },
-        }),
-        prisma.finding.findUnique({
-          where: { id: idParsed.data },
-          select: { engagementId: true },
-        }),
+        db.orm.public.Screenshot.where({ findingId: idParsed.data }).all(),
+        db.orm.public.Finding.where({ id: idParsed.data }).select('engagementId').first(),
       ]);
       const staged: StagedScreenshotDeletion[] = [];
       try {
@@ -331,22 +317,23 @@ export async function deleteFinding(id: string) {
           if (deletion) staged.push(deletion);
         }
 
-        await prisma.$transaction(async (tx) => {
-          await tx.screenshot.deleteMany({ where: { findingId: idParsed.data } });
-          await tx.finding.delete({ where: { id: idParsed.data } });
+        await db.transaction(async (tx) => {
+          await tx.orm.public.Screenshot.where({ findingId: idParsed.data }).deleteAll();
+          if (!(await tx.orm.public.Finding.where({ id: idParsed.data }).select('id').deleteFirst()))
+            throw new Error('Finding not found');
           if (record?.engagementId) {
-            const report = await tx.engagementReport.findUnique({
-              where: { engagementId: record.engagementId },
-              select: { findingIds: true },
-            });
-            if (report?.findingIds.includes(idParsed.data)) {
-              await tx.engagementReport.update({
-                where: { engagementId: record.engagementId },
-                data: {
-                  findingIds: report.findingIds.filter((findingId) => findingId !== idParsed.data),
-                  version: { increment: 1 },
-                },
-              });
+            const report = await tx.orm.public.EngagementReport
+              .where({ engagementId: record.engagementId })
+              .select('findingIds')
+              .first();
+            const reportIds = reportFindingIds(report?.findingIds ?? null);
+            if (reportIds.includes(idParsed.data)) {
+              await tx.orm.public.EngagementReport.where({ engagementId: record.engagementId }).updateFirst(
+                (engagementReport, { fns }) => ({
+                  findingIds: reportIds.filter((findingId) => findingId !== idParsed.data),
+                  version: fns.raw`${engagementReport.version} + 1`.returns('pg/int4@1'),
+                })
+              );
             }
           }
         });
@@ -420,12 +407,14 @@ export async function uploadScreenshot(_prevState: unknown, formData: FormData) 
       await reconcileScreenshotStorageIfRequired(uploadsDirectory);
       const written: string[] = [];
       try {
-        await prisma.$transaction(
+        await db.transaction(
           async (transaction) => {
             await changeFinding(transaction, findingId, version.data, auth.userId, 'Evidence uploaded', async () => {
-              const [usage, count] = await Promise.all([
+              const [usage, { count }] = await Promise.all([
                 getScreenshotStorageUsage(uploadsDirectory),
-                transaction.screenshot.count({ where: { findingId } }),
+                transaction.orm.public.Screenshot.where({ findingId }).aggregate((screenshot) => ({
+                  count: screenshot.count(),
+                })),
               ]);
               let findingFiles = count;
               for (const buffer of buffers) {
@@ -439,22 +428,20 @@ export async function uploadScreenshot(_prevState: unknown, formData: FormData) 
                 written.push(temporaryPath, absolutePath);
                 await writeFile(temporaryPath, buffer, { flag: 'wx', mode: 0o600 });
                 await rename(temporaryPath, absolutePath);
-                await transaction.screenshot.create({
-                  data: {
-                    findingId,
-                    description,
-                    filePath: fileName,
-                    sortOrder: findingFiles,
-                  },
+                await transaction.orm.public.Screenshot.create({
+                  findingId,
+                  description,
+                  filePath: fileName,
+                  sortOrder: findingFiles,
                 });
                 usage.storedBytes += buffer.length;
                 usage.storedFiles++;
                 findingFiles++;
               }
-              await transaction.finding.update({ where: { id: findingId }, data: { authorId: auth.userId } });
+              await transaction.orm.public.Finding.where({ id: findingId }).updateFirst({ authorId: auth.userId });
             });
           },
-          { maxWait: 5_000, timeout: 30_000 }
+          { timeout: 30_000 }
         );
       } catch (error) {
         for (const path of written) await unlink(path).catch(() => {});
@@ -501,10 +488,10 @@ export async function deleteScreenshot(screenshotId: string, findingId: string, 
 
   try {
     const deleted = await withUploadsMaintenanceLock(async () => {
-      const screenshot = await prisma.screenshot.findUnique({
-        where: { id: parsed.data.screenshotId },
-        select: { id: true, findingId: true, filePath: true },
-      });
+      const screenshot = await db.orm.public.Screenshot
+        .where({ id: parsed.data.screenshotId })
+        .select('id', 'findingId', 'filePath')
+        .first();
       if (!screenshot || screenshot.findingId !== parsed.data.findingId) {
         return false;
       }
@@ -513,10 +500,11 @@ export async function deleteScreenshot(screenshotId: string, findingId: string, 
       if (!filePath) throw new Error('Screenshot filename is invalid');
       const staged = await stageScreenshotDeletion(filePath);
       try {
-        await prisma.$transaction(async tx => {
+        await db.transaction(async tx => {
           await changeFinding(tx, findingId, version, auth.userId, 'Evidence deleted', async () => {
-            await tx.screenshot.delete({ where: { id: screenshot.id } });
-            await tx.finding.update({ where: { id: findingId }, data: { authorId: auth.userId } });
+            if (!(await tx.orm.public.Screenshot.where({ id: screenshot.id }).select('id').deleteFirst()))
+              throw new Error('Screenshot not found');
+            await tx.orm.public.Finding.where({ id: findingId }).updateFirst({ authorId: auth.userId });
           });
         });
       } catch (error) {

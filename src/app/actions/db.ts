@@ -14,6 +14,7 @@ import {
   deleteAllDatabaseData,
   exportDatabaseArchive,
   importDatabaseArchive,
+  UnsupportedBackupVersionError,
 } from '@/lib/db-backup';
 import { validatePasswordComplexity } from '@/lib/auth/password';
 import { verifyUserPasswordRateLimited } from '@/lib/auth/verify-password';
@@ -122,9 +123,10 @@ export async function importDatabaseBackup(formData: FormData): Promise<void> {
     await importDatabaseArchive(buffer);
 
     revalidatePath('/', 'layout');
-  } catch {
+  } catch (error) {
     await logAuditEvent('db.restore', session.userId, 'failure');
-    redirect(buildPathQuery('/dashboard/users', listParams, { db: 'restore', dbError: 'generic' }));
+    const dbError = error instanceof UnsupportedBackupVersionError ? 'legacy' : 'generic';
+    redirect(buildPathQuery('/dashboard/users', listParams, { db: 'restore', dbError }));
   }
 
   await logAuditEvent('db.restore', session.userId, 'success');

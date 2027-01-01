@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { randomUUID } from 'node:crypto';
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import { requireAuth, isAuthError } from '@/lib/require-auth';
 import {
   parseScannerExport,
@@ -46,10 +46,9 @@ export async function previewScannerImport(
     if (!(file instanceof File) || file.size < 1 || file.size > 2 * 1024 * 1024)
       return { error: 'Choose an export up to 2 MB.' };
     if (
-      !(await prisma.engagement.findUnique({
-        where: { id: engagementId },
-        select: { id: true },
-      }))
+      !(await db.orm.public.Engagement.where({ id: engagementId })
+        .select('id')
+        .first())
     )
       return { error: 'Engagement not found.' };
     let candidates: ImportFinding[];
@@ -63,12 +62,13 @@ export async function previewScannerImport(
             : 'Invalid scanner export.',
       };
     }
-    const duplicateCount = await prisma.finding.count({
-      where: {
-        engagementId,
-        importFingerprint: { in: candidates.map(importFingerprint) },
-      },
-    });
+    const { count: duplicateCount } = await db.orm.public.Finding.where({
+      engagementId,
+    })
+      .where((finding) =>
+        finding.importFingerprint.in(candidates.map(importFingerprint))
+      )
+      .aggregate((finding) => ({ count: finding.count() }));
     return {
       candidates,
       engagementId,
@@ -114,22 +114,24 @@ export async function confirmScannerImport(form: FormData): Promise<void> {
       .min(1)
       .max(500)
       .parse(form.getAll('selected'));
-    await prisma.$transaction(
+    await db.transaction(
       async (tx) => {
-        await tx.engagement.update({
-          where: { id: engagementId },
-          data: { updatedAt: new Date() },
-        });
+        if (
+          !(await tx.orm.public.Engagement.where({ id: engagementId })
+            .select('id')
+            .updateFirst({ updatedAt: new Date() }))
+        )
+          throw new Error('Engagement not found.');
         const selectedCandidates = [...new Set(selected)]
           .map((index) => candidates[index])
           .filter((candidate): candidate is ImportFinding => Boolean(candidate));
         const fingerprints = selectedCandidates.map(importFingerprint);
         const existing = new Set(
           (
-            await tx.finding.findMany({
-              where: { engagementId, importFingerprint: { in: fingerprints } },
-              select: { importFingerprint: true },
-            })
+            await tx.orm.public.Finding.where({ engagementId })
+              .where((finding) => finding.importFingerprint.in(fingerprints))
+              .select('importFingerprint')
+              .all()
           )
             .map((finding) => finding.importFingerprint)
             .filter((fingerprint): fingerprint is string => Boolean(fingerprint))
@@ -161,18 +163,18 @@ export async function confirmScannerImport(form: FormData): Promise<void> {
           };
         });
         if (rows.length) {
-          const created = await tx.finding.createMany({
-            data: rows.map((row) => row.finding),
-          });
-          if (created.count !== rows.length) throw new Error('Scanner import changed concurrently.');
-          await tx.engagementFindingContext.createMany({
-            data: rows.map((row) => ({
+          const created = await tx.orm.public.Finding.createAndCount(
+            rows.map((row) => row.finding)
+          );
+          if (created !== rows.length) throw new Error('Scanner import changed concurrently.');
+          await tx.orm.public.EngagementFindingContext.createAndCount(
+            rows.map((row) => ({
               engagementId,
               findingId: row.finding.id,
               observation: row.observation,
               affectedHosts: row.affectedHosts,
-            })),
-          });
+            }))
+          );
           imported = rows.length;
         }
       },

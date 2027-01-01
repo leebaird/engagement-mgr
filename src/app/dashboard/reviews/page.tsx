@@ -1,4 +1,4 @@
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import { requireDashboardSession } from '@/lib/require-auth';
 import { reviewStatuses } from '@/lib/reporting';
 import { PageHeader } from '@/components/PageHeader';
@@ -14,24 +14,17 @@ export default async function ReviewsPage({
     params.status === ''
       ? undefined
       : reviewStatuses.find((s) => s === params.status) ?? 'Ready';
-  const findings = await prisma.finding.findMany({
-    where: {
-      ...(status ? { reviewStatus: status } : {}),
-      engagementId: { not: null },
-      ...(params.mine === '1' ? { reviewerId: actor.userId } : {}),
-    },
-    select: {
-      id: true,
-      title: true,
-      version: true,
-      severity: true,
-      engagement: { select: { codeName: true } },
-      author: { select: { username: true } },
-      reviewer: { select: { username: true } },
-    },
-    orderBy: { updatedAt: 'asc' },
-    take: 100,
-  });
+  const findings = await db.orm.public.Finding
+    .with((q) => status && q.where({ reviewStatus: status }))
+    .where((f) => f.engagementId.isNotNull())
+    .with((q) => params.mine === '1' && q.where({ reviewerId: actor.userId }))
+    .select('id', 'title', 'version', 'severity')
+    .include('engagement', (engagement) => engagement.select('codeName'))
+    .include('author', (author) => author.select('username'))
+    .include('reviewer', (reviewer) => reviewer.select('username'))
+    .orderBy((f) => f.updatedAt.asc())
+    .limit(100)
+    .all();
   return (
     <div className="page-container">
       <PageHeader title="Finding Reviews" showAddButton={false} />

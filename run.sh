@@ -2,7 +2,8 @@
 # Start Engagement Manager for everyday use.
 # 1. Install package updates (including Dependabot).
 # 2. Start PostgreSQL if it is not already running.
-# 3. Start the app.
+# 3. Apply database migrations (upgrades a Prisma 7 database once).
+# 4. Start the app.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -109,6 +110,9 @@ info "Installing package updates."
 npm install
 
 ensure_database
+
+info "Applying database migrations."
+npm run db:migrate
 
 info "Starting Engagement Manager. Leave this window open."
 info "Open the Local or Network address printed below."

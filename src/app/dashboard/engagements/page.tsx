@@ -1,4 +1,5 @@
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
+import { orderByField } from '@prisma/orm-postgres/orm-client';
 import { MAX_FINDINGS_PER_ENGAGEMENT } from '@/lib/finding-capacity';
 import { requireDashboardSession } from '@/lib/require-auth';
 import Link from 'next/link';
@@ -12,17 +13,6 @@ import { EngagementsClient } from './EngagementsClient';
 import { EngagementDetailButton } from './EngagementDetailButton';
 import { EngagementScheduleEditFields } from './EngagementScheduleEditFields';
 import { formatEngagementType } from '@/lib/format';
-
-const listSelect = {
-  id: true,
-  codeName: true,
-  status: true,
-  focus: true,
-  type: true,
-  startTesting: true,
-  endTesting: true,
-  client: { select: { id: true, company: true } },
-} as const;
 
 export default async function EngagementsPage({
   searchParams,
@@ -55,30 +45,36 @@ export default async function EngagementsPage({
     Complete: 6,
   };
 
-  type EngagementOrderBy = NonNullable<Parameters<typeof prisma.engagement.findMany>[0]>['orderBy'];
+  type EngagementOrderBy = 'client' | 'codeName' | 'focus' | 'type' | 'startTesting' | 'endTesting';
 
   let orderBy: EngagementOrderBy | undefined;
   if (sortCol === 'client') {
-    orderBy = { client: { company: sortDir } };
+    orderBy = 'client';
   } else if (sortCol === 'status') {
     orderBy = undefined;
   } else if (sortCol === 'codeName') {
-    orderBy = { codeName: sortDir };
+    orderBy = 'codeName';
   } else if (sortCol === 'focus') {
-    orderBy = { focus: sortDir };
+    orderBy = 'focus';
   } else if (sortCol === 'type') {
-    orderBy = { type: sortDir };
+    orderBy = 'type';
   } else if (sortCol === 'startTesting') {
-    orderBy = { startTesting: sortDir };
+    orderBy = 'startTesting';
   } else {
-    orderBy = { endTesting: sortDir };
+    orderBy = 'endTesting';
   }
 
   // Lean list query — table only needs a few columns + client name
-  const engagements = await prisma.engagement.findMany({
-    select: listSelect,
-    orderBy,
-  });
+  const engagements = await db.orm.public.Engagement
+    .with((q) =>
+      orderBy === 'client'
+        ? q.orderBy((e) => e.client.company[sortDir]())
+        : orderBy !== undefined &&
+          q.orderBy(orderByField(db.orm.public.Engagement, orderBy, sortDir, ['codeName', 'focus', 'type', 'startTesting', 'endTesting']))
+    )
+    .select('id', 'codeName', 'status', 'focus', 'type', 'startTesting', 'endTesting')
+    .include('client', (client) => client.select('id', 'company'))
+    .all();
 
   if (sortCol === 'status') {
     engagements.sort((a, b) => {
@@ -94,38 +90,29 @@ export default async function EngagementsPage({
 
   const [rawDetailEngagement, clients, contacts, operators] = await Promise.all([
     detail
-      ? prisma.engagement.findUnique({
-          where: { id: detail },
-          include: {
-            client: true,
-            trustedAgents: true,
-            operators: true,
-            contacts: true,
-            findings: {
-              include: {
-                engagementContext: true,
-              },
-              orderBy: { title: 'asc' },
-              take: MAX_FINDINGS_PER_ENGAGEMENT,
-            },
-          },
-        })
+      ? db.orm.public.Engagement.where({ id: detail })
+          .include('client')
+          .include('trustedAgents')
+          .include('operators')
+          .include('contacts')
+          .include('findings', (findings) =>
+            findings
+              .include('engagementContext')
+              .orderBy((f) => f.title.asc())
+              .limit(MAX_FINDINGS_PER_ENGAGEMENT)
+          )
+          .first()
       : Promise.resolve(null),
     needsFormOptions
-      ? prisma.client.findMany({
-          select: { id: true, company: true },
-          orderBy: { company: 'asc' },
-        })
+      ? db.orm.public.Client.select('id', 'company')
+          .orderBy((c) => c.company.asc())
+          .all()
       : Promise.resolve([] as { id: string; company: string }[]),
     needsFormOptions
-      ? prisma.contact.findMany({
-          select: { id: true, name: true, title: true, clientId: true },
-        })
+      ? db.orm.public.Contact.select('id', 'name', 'title', 'clientId').all()
       : Promise.resolve([] as { id: string; name: string; title: string | null; clientId: string }[]),
     needsFormOptions
-      ? prisma.operator.findMany({
-          select: { id: true, name: true, title: true },
-        })
+      ? db.orm.public.Operator.select('id', 'name', 'title').all()
       : Promise.resolve([] as { id: string; name: string; title: string | null }[]),
   ]);
 
@@ -243,7 +230,7 @@ export default async function EngagementsPage({
             {engagements.map(eng => (
               <tr key={eng.id}>
                 <td style={{ fontWeight: 500 }}>{eng.codeName}</td>
-                <td>{eng.client.company}</td>
+                <td>{eng.client?.company}</td>
                 <td>{eng.status ?? ''}</td>
                 <td>{eng.focus || ''}</td>
                 <td>{eng.type ? formatEngagementType(eng.type) : ''}</td>

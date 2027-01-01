@@ -1,4 +1,4 @@
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import { UploadScreenshotForm } from './UploadScreenshotForm';
 import { DeleteScreenshotButton } from './DeleteScreenshotButton';
@@ -14,13 +14,10 @@ export default async function FindingDetailPage({
   await requireDashboardSession();
   const resolvedParams = await params;
   const { delete: deleteScreenshotId, deleteError } = await searchParams;
-  const finding = await prisma.finding.findUnique({
-    where: { id: resolvedParams.id },
-    include: {
-      engagement: { select: { codeName: true } },
-      screenshots: true,
-    },
-  });
+  const finding = await db.orm.public.Finding.where({ id: resolvedParams.id })
+    .include('engagement', (engagement) => engagement.select('codeName'))
+    .include('screenshots')
+    .first();
 
   if (!finding) return notFound();
 

@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import { requireAuth, isAuthError } from '@/lib/require-auth';
 import { withUploadsMaintenanceLock } from '@/lib/screenshot-storage';
 import {
@@ -50,25 +50,29 @@ export async function saveReport(form: FormData): Promise<void> {
           .parse(form.get(`order-${key}`));
       return order(a) - order(b);
     });
-    await prisma.$transaction(async (tx) => {
+    await db.transaction(async (tx) => {
       if (
-        (await tx.finding.count({
-          where: { engagementId: id.data, id: { in: findingIds } },
-        })) !== findingIds.length
+        (
+          await tx.orm.public.Finding.where({ engagementId: id.data })
+            .where((finding) => finding.id.in(findingIds))
+            .aggregate((finding) => ({ count: finding.count() }))
+        ).count !== findingIds.length
       )
         throw new WorkflowError('Select findings from this engagement only.');
       const data = { title, executiveSummary, findingIds };
       if (!version)
-        await tx.engagementReport.create({
-          data: { engagementId: id.data, ...data },
+        await tx.orm.public.EngagementReport.create({
+          engagementId: id.data,
+          ...data,
         });
       else if (
-        (
-          await tx.engagementReport.updateMany({
-            where: { engagementId: id.data, version },
-            data: { ...data, version: { increment: 1 } },
-          })
-        ).count !== 1
+        (await tx.orm.public.EngagementReport.where({
+          engagementId: id.data,
+          version,
+        }).updateAndCount((report, { fns }) => ({
+          ...data,
+          version: fns.raw`${report.version} + 1`.returns('pg/int4@1'),
+        }))) !== 1
       )
         throw new WorkflowError(
           'The report changed in another tab. Reload before saving.'
@@ -106,25 +110,27 @@ export async function issueReport(form: FormData): Promise<void> {
       throw new WorkflowError('Please wait before issuing another report.');
     if (form.get('confirm') !== 'on')
       throw new WorkflowError('Confirm that this report is ready to issue.');
-    const blueprint = await prisma.$transaction(
+    const blueprint = await db.transaction(
       async (tx) => {
-        const settings = await tx.engagementReport.findUniqueOrThrow({
-          where: { engagementId: id.data },
-        });
+        const settings = await tx.orm.public.EngagementReport.where({
+          engagementId: id.data,
+        }).firstOrThrow();
         if (settings.version !== version)
           throw new WorkflowError(
             'Report settings changed. Preview the current report before issuing.'
           );
-        const count = await tx.issuedReport.count({
-          where: { engagementId: id.data },
-        });
+        const { count } = await tx.orm.public.IssuedReport.where({
+          engagementId: id.data,
+        }).aggregate((report) => ({ count: report.count() }));
         if (count >= 50)
           throw new WorkflowError(
             'This engagement has reached the 50 issued-report limit.'
           );
-        const totals = await tx.$queryRaw<
-          { bytes: bigint }[]
-        >`SELECT COALESCE(SUM(octet_length("pdf")), 0)::bigint AS bytes FROM "IssuedReport"`;
+        const totals = await tx.query(
+          tx.raw.sql`SELECT COALESCE(SUM(octet_length("pdf")), 0)::bigint AS bytes FROM "IssuedReport"`
+            .returnsRow({ bytes: 'pg/int8@1' })
+            .build()
+        );
         if (Number(totals[0].bytes) > 1024 * 1024 * 1024 - 25 * 1024 * 1024)
           throw new WorkflowError('Issued report storage limit reached.');
         return collectEngagementReport(tx, id.data, true);
@@ -137,11 +143,11 @@ export async function issueReport(form: FormData): Promise<void> {
       );
       return finishEngagementReport(blueprint, rawEvidence, true);
     });
-    await prisma.$transaction(
+    await db.transaction(
       async (tx) => {
-        const settings = await tx.engagementReport.findUniqueOrThrow({
-          where: { engagementId: id.data },
-        });
+        const settings = await tx.orm.public.EngagementReport.where({
+          engagementId: id.data,
+        }).firstOrThrow();
         if (settings.version !== version)
           throw new WorkflowError(
             'Report settings changed. Preview the current report before issuing.'
@@ -150,21 +156,19 @@ export async function issueReport(form: FormData): Promise<void> {
           blueprint,
           await collectEngagementReport(tx, id.data, true)
         );
-        const count = await tx.issuedReport.count({
-          where: { engagementId: id.data },
-        });
+        const { count } = await tx.orm.public.IssuedReport.where({
+          engagementId: id.data,
+        }).aggregate((report) => ({ count: report.count() }));
         if (count >= 50)
           throw new WorkflowError(
             'This engagement has reached the 50 issued-report limit.'
           );
-        await tx.issuedReport.create({
-          data: {
-            engagementId: id.data,
-            version: count + 1,
-            issuedBy: actor.userId,
-            ...rendered,
-            pdf: new Uint8Array(rendered.pdf),
-          },
+        await tx.orm.public.IssuedReport.create({
+          engagementId: id.data,
+          version: count + 1,
+          issuedBy: actor.userId,
+          ...rendered,
+          pdf: new Uint8Array(rendered.pdf),
         });
       },
       { isolationLevel: 'Serializable', timeout: 15000 }

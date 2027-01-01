@@ -1,4 +1,4 @@
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import { requireDashboardSession } from '@/lib/require-auth';
 import { scannerFormats } from '@/lib/scanner-import';
 import { PageHeader } from '@/components/PageHeader';
@@ -15,10 +15,9 @@ export default async function ImportsPage({
 }) {
   await requireDashboardSession();
   const params = await searchParams;
-  const engagements = await prisma.engagement.findMany({
-    select: { id: true, codeName: true },
-    orderBy: { codeName: 'asc' },
-  });
+  const engagements = await db.orm.public.Engagement.select('id', 'codeName')
+    .orderBy((e) => e.codeName.asc())
+    .all();
   return (
     <div className="page-container">
       <PageHeader title="Import Scanner Findings" showAddButton={false} />

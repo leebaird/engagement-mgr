@@ -35,7 +35,7 @@ describe('security boundary regressions', () => {
     assert.equal(action.includes("form.get('candidates')"), false);
     assert.match(action, /consumeRateLimitAttempt\(`scanner-import-preview:/);
     assert.match(action, /consumeRateLimitAttempt\(`scanner-import-confirm:/);
-    assert.match(action, /createMany/);
+    assert.match(action, /Finding\.createAndCount/);
   });
 
   it('enforces one shared finding capacity across every creation path', async () => {
@@ -49,9 +49,9 @@ describe('security boundary regressions', () => {
     const page = await repositoryFile('src/app/dashboard/findings/page.tsx');
     const engagements = await repositoryFile('src/app/dashboard/engagements/page.tsx');
     const reports = await repositoryFile('src/app/dashboard/reports/page.tsx');
-    assert.match(page, /take: PAGE_SIZE \+ 1/);
-    assert.match(page, /LIMIT \$\{PAGE_SIZE \+ 1\} OFFSET \$\{offset\}/);
-    assert.match(engagements, /take: MAX_FINDINGS_PER_ENGAGEMENT/);
+    assert.match(page, /\.limit\(PAGE_SIZE \+ 1\)/);
+    assert.match(page, /\.offset\(offset\)/);
+    assert.match(engagements, /\.limit\(MAX_FINDINGS_PER_ENGAGEMENT\)/);
     assert.match(reports, /loadReportEditorFindings/);
   });
 
@@ -71,6 +71,27 @@ describe('security boundary regressions', () => {
     assert.match(action, /restoreStagedScreenshotDeletion/);
     assert.match(action, /reconcileScreenshotStorage/);
     assert.ok(action.indexOf('assertScreenshotQuota({') < action.indexOf('writeFile(temporaryPath'));
+  });
+
+  it('lexes finding Markdown only through the delimiter-bounded helper', async () => {
+    for (const path of ['src/components/FindingMarkdown.tsx', 'src/lib/report-pdf.ts']) {
+      const source = await repositoryFile(path);
+      assert.match(source, /lexFindingMarkdown\(/);
+      assert.equal(source.includes('marked.lexer'), false);
+    }
+  });
+
+  it('uses one Argon2 cost everywhere and upgrades older hashes on login', async () => {
+    const password = await repositoryFile('src/lib/auth/password.ts');
+    const login = await repositoryFile('src/lib/auth/login-service.ts');
+    assert.equal(password.includes('NODE_ENV'), false);
+    assert.match(login, /passwordHashNeedsUpgrade\(user\.passwordHash\)/);
+    assert.match(login, /where\(\{ id: user\.id, passwordHash: user\.passwordHash \}\)/);
+  });
+
+  it('listens on loopback by default when proxy headers are trusted', async () => {
+    const runner = await repositoryFile('scripts/run-next.mjs');
+    assert.match(runner, /listenHost\(hostResult\.value, nextEnvValue\('TRUST_PROXY'/);
   });
 
   it('does not make login availability depend on a global request budget', async () => {
@@ -93,12 +114,12 @@ describe('security boundary regressions', () => {
     const session = await repositoryFile('src/lib/auth/session.ts');
     const auth = await repositoryFile('src/app/actions/auth.ts');
     const users = await repositoryFile('src/app/actions/user.ts');
-    assert.match(session, /prisma\.session\.findUnique/);
-    assert.match(session, /prisma\.session\.deleteMany/);
+    assert.match(session, /db\.orm\.public\.Session\.where\(\{ id: payload\.sessionId \}\)/);
+    assert.match(session, /db\.orm\.public\.Session\.where\(\{ id: payload\.sessionId, userId: payload\.userId \}\)\.deleteAll\(\)/);
     assert.match(session, /MAX_ACTIVE_SESSIONS_PER_USER/);
     assert.match(session, /pg_advisory_xact_lock/);
-    assert.match(auth, /prisma\.session\.deleteMany/);
-    assert.match(users, /tx\.session\.deleteMany/);
+    assert.match(auth, /tx\.orm\.public\.Session\.where\(\{ userId: session\.userId \}\)\.deleteAll\(\)/);
+    assert.match(users, /tx\.orm\.public\.Session\.where\(\{ userId: idParsed\.data \}\)\.deleteAll\(\)/);
   });
 
   it('retries and surfaces pending evidence cleanup', async () => {
@@ -132,16 +153,12 @@ describe('security boundary regressions', () => {
     const layout = await repositoryFile('src/app/layout.tsx');
     const reset = await repositoryFile('src/lib/db-backup.ts');
     const seed = await repositoryFile('prisma/seed.ts');
-    const migration = await repositoryFile(
-      'prisma/migrations/20260902120000_add_application_highlight_setting/migration.sql'
-    );
     assert.match(action, /^'use server';/);
     assert.match(action, /await requireAdminAuth\(\)/);
     assert.match(action, /isHighlightColor\(highlightColor\)/);
     assert.match(layout, /data-highlight-color=/);
-    assert.match(reset, /transaction\.applicationSetting\.create/);
-    assert.match(seed, /applicationSetting\.upsert/);
-    assert.match(migration, /VALUES \(1, 'Pink', CURRENT_TIMESTAMP\)/);
+    assert.match(reset, /transaction\.orm\.public\.ApplicationSetting\.create/);
+    assert.match(seed, /ApplicationSetting\.upsert/);
   });
 
   it('does not pipe a remote installer to root or print generated secrets', async () => {

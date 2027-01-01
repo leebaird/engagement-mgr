@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { db } from '@/lib/db';
 import {
   accountLoginRateLimitKey,
   consumeLoginRateLimitAttempt,
@@ -10,6 +11,26 @@ import {
   releaseLoginRateLimitAttempt,
   sourceLoginRateLimitKey,
 } from './login-rate-limit';
+
+type RateLimitRow = Record<string, unknown>;
+
+/** A client whose queries are rendered to SQL text and bind parameters without a database. */
+function fakeClient(respond: (sql: string, parameters: unknown[]) => RateLimitRow[]) {
+  return {
+    raw: db.raw,
+    query: async (plan: Parameters<typeof db.toSql>[0]) => {
+      const { sql, params } = db.toSql(plan);
+      return respond(sql, [...params]);
+    },
+  };
+}
+
+/** The key a reservation upsert inserts, resolved through its own placeholder number. */
+function reservationKey(sql: string, parameters: unknown[]): string {
+  const placeholder = /VALUES \(\$(\d+), 1, \$\d+\)/.exec(sql);
+  assert.ok(placeholder, 'expected a rate-limit reservation upsert');
+  return parameters[Number(placeholder[1]) - 1] as string;
+}
 
 describe('login rate-limit keys', () => {
   it('builds separate real-source, sentinel-source, and account keys', () => {
@@ -31,14 +52,14 @@ describe('consumeLoginRateLimitAttempt', () => {
   it('applies source and account budgets to direct connections', async () => {
     const counts = new Map<string, number>();
     const keys: string[] = [];
-    const client = {
-      $queryRawUnsafe: async (_query: string, key: string) => {
-        keys.push(key);
-        const count = (counts.get(key) ?? 0) + 1;
-        counts.set(key, count);
-        return [{ count, resetAt: new Date(Date.now() + 60_000) }];
-      },
-    };
+    const client = fakeClient((query, parameters) => {
+      if (query.includes('GREATEST')) return [];
+      const key = reservationKey(query, parameters);
+      keys.push(key);
+      const count = (counts.get(key) ?? 0) + 1;
+      counts.set(key, count);
+      return [{ count, resetAt: new Date(Date.now() + 60_000) }];
+    });
 
     const results = [];
     for (let attempt = 0; attempt < 6; attempt += 1) {
@@ -53,13 +74,13 @@ describe('consumeLoginRateLimitAttempt', () => {
 
   it('shares the account budget across distinct sources', async () => {
     const counts = new Map<string, number>();
-    const client = {
-      $queryRawUnsafe: async (_query: string, key: string) => {
-        const count = (counts.get(key) ?? 0) + 1;
-        counts.set(key, count);
-        return [{ count, resetAt: new Date(Date.now() + 60_000) }];
-      },
-    };
+    const client = fakeClient((query, parameters) => {
+      if (query.includes('GREATEST')) return [];
+      const key = reservationKey(query, parameters);
+      const count = (counts.get(key) ?? 0) + 1;
+      counts.set(key, count);
+      return [{ count, resetAt: new Date(Date.now() + 60_000) }];
+    });
 
     const results = [];
     for (let attempt = 0; attempt < 6; attempt += 1) {
@@ -85,20 +106,19 @@ describe('consumeLoginRateLimitAttempt', () => {
       [accountKey, LOGIN_RATE_LIMITS.account.maxAttempts],
     ]);
     const releasedKeys: string[] = [];
-    const client = {
-      $queryRawUnsafe: async (query: string, ...parameters: unknown[]) => {
+    const client = fakeClient((query, parameters) => {
+      if (query.includes('GREATEST')) {
         const key = parameters[0] as string;
-        if (query.includes('GREATEST')) {
-          releasedKeys.push(key);
-          counts.set(key, Math.max((counts.get(key) ?? 0) - 1, 0));
-          return [{ key }];
-        }
+        releasedKeys.push(key);
+        counts.set(key, Math.max((counts.get(key) ?? 0) - 1, 0));
+        return [{ key }];
+      }
 
-        const count = (counts.get(key) ?? 0) + 1;
-        counts.set(key, count);
-        return [{ count, resetAt }];
-      },
-    };
+      const key = reservationKey(query, parameters);
+      const count = (counts.get(key) ?? 0) + 1;
+      counts.set(key, count);
+      return [{ count, resetAt }];
+    });
 
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const result = await consumeLoginRateLimitAttempt(
@@ -130,27 +150,26 @@ describe('consumeLoginRateLimitAttempt', () => {
     let sourceResetAt = reservedResetAt;
     let releaseQuery = '';
     let releaseParameters: unknown[] = [];
-    const client = {
-      $queryRawUnsafe: async (query: string, ...parameters: unknown[]) => {
+    const client = fakeClient((query, parameters) => {
+      if (query.includes('GREATEST')) {
         const key = parameters[0] as string;
-        if (query.includes('GREATEST')) {
-          releaseQuery = query;
-          releaseParameters = parameters;
-          if (parameters[1] === sourceResetAt) {
-            counts.set(key, Math.max((counts.get(key) ?? 0) - 1, 0));
-          }
-          return [];
+        releaseQuery = query;
+        releaseParameters = parameters;
+        if (parameters[1] === sourceResetAt) {
+          counts.set(key, Math.max((counts.get(key) ?? 0) - 1, 0));
         }
+        return [];
+      }
 
-        const count = (counts.get(key) ?? 0) + 1;
-        counts.set(key, count);
-        if (key === accountKey) {
-          counts.set(sourceKey, 1);
-          sourceResetAt = newerResetAt;
-        }
-        return [{ count, resetAt: key === sourceKey ? reservedResetAt : newerResetAt }];
-      },
-    };
+      const key = reservationKey(query, parameters);
+      const count = (counts.get(key) ?? 0) + 1;
+      counts.set(key, count);
+      if (key === accountKey) {
+        counts.set(sourceKey, 1);
+        sourceResetAt = newerResetAt;
+      }
+      return [{ count, resetAt: key === sourceKey ? reservedResetAt : newerResetAt }];
+    });
 
     const result = await consumeLoginRateLimitAttempt(
       '203.0.113.10',
@@ -167,14 +186,12 @@ describe('consumeLoginRateLimitAttempt', () => {
 
   it('releases only the current successful reservation', async () => {
     let query = '';
-    let keys: string[] = [];
-    const client = {
-      $queryRawUnsafe: async (sql: string, ...parameters: string[]) => {
-        query = sql;
-        keys = parameters;
-        return [];
-      },
-    };
+    let keys: unknown[] = [];
+    const client = fakeClient((sql, parameters) => {
+      query = sql;
+      keys = parameters;
+      return [];
+    });
 
     await releaseLoginRateLimitAttempt('direct', 'admin', client as never);
 
@@ -184,21 +201,19 @@ describe('consumeLoginRateLimitAttempt', () => {
 
   it('keeps one direct-source budget across rotated usernames', async () => {
     const counts = new Map<string, number>();
-    const client = {
-      $queryRawUnsafe: async (query: string, ...keys: string[]) => {
-        if (query.includes('GREATEST')) {
-          for (const key of keys) {
-            counts.set(key, Math.max((counts.get(key) ?? 0) - 1, 0));
-          }
-          return [];
+    const client = fakeClient((query, parameters) => {
+      if (query.includes('GREATEST')) {
+        for (const key of parameters as string[]) {
+          counts.set(key, Math.max((counts.get(key) ?? 0) - 1, 0));
         }
+        return [];
+      }
 
-        const key = keys[0]!;
-        const count = (counts.get(key) ?? 0) + 1;
-        counts.set(key, count);
-        return [{ count, resetAt: new Date(Date.now() + 60_000) }];
-      },
-    };
+      const key = reservationKey(query, parameters);
+      const count = (counts.get(key) ?? 0) + 1;
+      counts.set(key, count);
+      return [{ count, resetAt: new Date(Date.now() + 60_000) }];
+    });
 
     const rotated = [];
     for (let attempt = 0; attempt < 101; attempt += 1) {
@@ -230,13 +245,11 @@ describe('consumeRateLimitAttempt', () => {
   it('uses one atomic reservation result to enforce the attempt ceiling', async () => {
     let count = 0;
     let calls = 0;
-    const client = {
-      $queryRawUnsafe: async () => {
-        calls += 1;
-        count += 1;
-        return [{ count, resetAt: new Date(Date.now() + 60_000) }];
-      },
-    };
+    const client = fakeClient(() => {
+      calls += 1;
+      count += 1;
+      return [{ count, resetAt: new Date(Date.now() + 60_000) }];
+    });
 
     const results = await Promise.all(
       Array.from({ length: 12 }, () =>

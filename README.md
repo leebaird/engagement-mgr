@@ -25,6 +25,7 @@ Engagement Manager is a web application for tracking offensive security engageme
 - [Installation](#installation)
   - [Automated setup (Ubuntu)](#automated-setup-ubuntu)
     - [Upgrade notes for hardened setup and backups](#upgrade-notes-for-hardened-setup-and-backups)
+    - [Upgrading from Prisma 7](#upgrading-from-prisma-7)
   - [Manual setup](#manual-setup)
 - [Running the Application](#running-the-application)
 - [Production Deployment](#production-deployment)
@@ -88,7 +89,7 @@ npm audit
 Database and browser regressions require a **dedicated local database named `reporting_tests`**, with migrations applied. They create and delete their own fixture rows; never point these tests at an application database. Set `REPORTING_TEST_DATABASE_URL` to that test database, either exported in your shell or in `.env` (the test commands read only `REPORTING_TEST_DATABASE_URL` and `REPORTING_TEST_BROWSER` from it), then run:
 
 ```bash
-DATABASE_URL="$REPORTING_TEST_DATABASE_URL" npx prisma migrate deploy  # needs the variable exported in your shell
+DATABASE_URL="$REPORTING_TEST_DATABASE_URL" npm run db:migrate  # needs the variable exported in your shell
 npm run test:reporting
 npx playwright install chromium
 npm run test:browser
@@ -104,7 +105,7 @@ This application is designed to run on Ubuntu, and requires the following:
 sudo apt update && sudo apt install -y nodejs npm postgresql postgresql-client postgresql-contrib zip
 ```
 
-`postgresql-client` provides `pg_dump`, `pg_restore`, and `psql`; `zip` creates backup archives. Restore extraction is handled by the application with strict entry and size validation.
+PostgreSQL 15 or newer is required (Prisma 8 refuses older servers): Ubuntu 24.04 ships 16; on Ubuntu 22.04 (PostgreSQL 14), install 15 or newer from the PostgreSQL apt repository. `postgresql-client` provides `pg_dump`, `pg_restore`, and `psql`; `zip` creates backup archives. Restore extraction is handled by the application with strict entry and size validation.
 
 Installing the packages does not always leave PostgreSQL running. Start and enable the service before creating roles or starting the app:
 
@@ -115,7 +116,7 @@ sudo systemctl status postgresql --no-pager
 
 If the app later fails with `Can't reach database server at 127.0.0.1:5432`, run `sudo systemctl start postgresql` and confirm with `pg_isready -h 127.0.0.1 -p 5432`.
 
-The app requires Node.js `^22.12.0` or `>=24.0.0` (see `engines` in `package.json`). If the OS package is older, install a supported release from a trusted package source whose signatures you verify before running `setup.sh`.
+The app requires Node.js `>=26.0.0`, the current LTS line (see `engines` in `package.json`). If the OS package is older, install a supported release from a trusted package source whose signatures you verify before running `setup.sh`.
 
 ## Environment Configuration
 
@@ -133,7 +134,7 @@ chmod 600 .env
 |----------|----------|-------|
 | `DATABASE_URL` | Yes | PostgreSQL connection string. Prisma uses the `schema=public` query parameter. Backup and restore use an owner-only temporary pgpass file so the password is not placed in subprocess arguments. |
 | `JWT_SECRET` | Yes in production | Must be at least **32 characters**. The app refuses to start in production without it. Rotating this invalidates all existing sessions. |
-| `TRUST_PROXY` | No | Set to `1` (or `true`) only when the app is behind a reverse proxy that **overwrites** `X-Forwarded-For` / `X-Real-IP` and `X-Forwarded-Host`. Login origin checks use `X-Forwarded-Host` when present in this mode; it must contain one public host, including a non-default port when used. Otherwise the proxy must preserve the public `Host` header. This is the required production topology for accurate per-source login limits. When unset, headers are ignored to prevent spoofing and login uses a higher one-minute shared fallback budget so one client cannot impose a 15-minute global lockout. |
+| `TRUST_PROXY` | No | Set to `1` (or `true`) only when the app is behind a reverse proxy that **overwrites** `X-Forwarded-For` / `X-Real-IP` and `X-Forwarded-Host`. Login origin checks use `X-Forwarded-Host` when present in this mode; it must contain one public host, including a non-default port when used. Otherwise the proxy must preserve the public `Host` header. This is the required production topology for accurate per-source login limits. Only the right-most `X-Forwarded-For` entry (the address the proxy saw) is used. With this set, `npm start` and `npm run dev` listen on `127.0.0.1` unless given `-H <address>`, so clients cannot bypass the proxy and forge these headers. When unset, headers are ignored to prevent spoofing and login uses a higher one-minute shared fallback budget so one client cannot impose a 15-minute global lockout. |
 | `ALLOWED_DEV_ORIGINS` | No | **Development only.** Extra hostnames allowed to load `/_next` assets (comma-separated). The server’s current LAN IPv4 addresses are allowed automatically. Use this for a stable DNS name. Production builds ignore this. |
 | `UPLOADS_DIR` | No | Folder for evidence screenshots; defaults to `uploads/` in the application root (relative paths resolve from there). Each database needs its own folder: screenshot cleanup deletes files its database does not reference. The browser suite uses `.browser-test-uploads/`. |
 
@@ -198,34 +199,44 @@ Run `./setup.sh --help` for all options.
 #### Upgrade notes for hardened setup and backups
 
 - `--db-pass=...` was removed because command-line secrets are visible to other processes. Put the password in an owner-only file and replace the old argument with `--db-pass-file=/secure/db-password`; the automated setup example above is copy-paste ready.
-- `setup.sh` no longer installs Node.js. Install a supported Node.js release (`^22.12.0` or `>=24.0.0`) from a trusted package source before running it.
+- `setup.sh` no longer installs Node.js. Install a supported Node.js release (26 LTS, `>=26.0.0`) from a trusted package source before running it.
 - Dependency installation now uses `npm ci`, so `package-lock.json` must be present and in sync with `package.json`.
 - Legacy `.sql` backups cannot be restored. Before retiring an old server, upgrade it to a version that can create the structured application backup and re-export the data as a `.zip`.
 
+#### Upgrading from Prisma 7
+
+The app now uses Prisma 8. An existing installation upgrades itself the first time `npm run db:migrate` runs, which `./run.sh` and `./setup.sh` do for you. Take a backup first, then:
+
+1. Update the code (`git pull`), and make sure Node.js and PostgreSQL meet the [Prerequisites](#prerequisites) (Node.js 26 LTS, PostgreSQL 15 or newer).
+2. Run `./run.sh` (or `npm install`, then `npm run db:migrate`).
+
+The one-time upgrade applies any Prisma 7 migration the database missed (kept in `prisma/prisma7-migrations/`), puts the `EngagementStatus` and `EngagementType` enums in the order the app defines, and signs the database for Prisma 8 (`prisma db sign`). Existing data is kept. It refuses, changing nothing, when PostgreSQL is older than 15, when the database has a failed or unknown Prisma 7 migration, or an engagement whose type is a value the app no longer supports (`SOCIAL_ENGINEERING`); the message says what to fix. Later runs find the database already signed and only apply new migrations.
+
+Backups taken before the upgrade cannot be restored afterwards. Take a new backup once the upgrade has run.
+
 ### Manual setup
 
-1. Install Node.js dependencies and generate the Prisma Client (npm does not run Prisma's install scripts):
+1. Install Node.js dependencies (the emitted Prisma contract, `src/prisma/contract.json` and `contract.d.ts`, is committed):
 
    ```bash
    npm ci
-   npx prisma generate
    ```
 
 2. Run database migrations to build the tables:
 
    ```bash
-   npx prisma migrate dev
+   npm run db:migrate
    ```
 
 3. Seed the database to create the default Admin account:
 
    ```bash
-   npx prisma db seed
+   npm run db:seed
    ```
 
 ## Running the Application
 
-From the project directory, one command installs package updates, starts PostgreSQL if it is stopped, and starts the app:
+From the project directory, one command installs package updates, starts PostgreSQL if it is stopped, applies database migrations, and starts the app:
 
 ```bash
 ./run.sh
@@ -246,7 +257,7 @@ Startup prints both a loopback URL and this machine’s LAN address:
 - Network:       http://192.168.1.20:3000
 ```
 
-`npm run dev` and `npm start` bind `0.0.0.0` so the Network URL works on the LAN. Treat LAN access as lab-only on a trusted network. Dev mode is not hardened for the public internet.
+`npm run dev` and `npm start` bind `0.0.0.0` so the Network URL works on the LAN (`127.0.0.1` when `TRUST_PROXY` is set). Treat LAN access as lab-only on a trusted network. Dev mode is not hardened for the public internet.
 
 If you open the app by **hostname** (not IP) and the remote browser is a blank white page, add that name to `.env` and restart:
 
@@ -258,18 +269,17 @@ ALLOWED_DEV_ORIGINS=dev.office.example
 
 ### Requirements
 
-- **Node.js** `^22.12.0` or `>=24.0.0` (see `engines` in `package.json`)
-- **PostgreSQL** with a least-privilege app user (see [Database Setup](#database-setup))
+- **Node.js** `>=26.0.0`, the current LTS line (see `engines` in `package.json`)
+- **PostgreSQL** 15 or newer, with a least-privilege app user (see [Database Setup](#database-setup))
 - **HTTPS** in front of the app (reverse proxy such as nginx or Caddy). Session cookies are marked `Secure` in production.
 - **Persistent storage** for the `uploads/` directory (finding screenshots)
 
 ### Deploy steps
 
-1. Clone the repository, install dependencies, and generate the Prisma Client:
+1. Clone the repository and install dependencies:
 
    ```bash
    npm ci
-   npx prisma generate
    ```
 
 2. Create `.env` with production values (`DATABASE_URL`, `JWT_SECRET` ≥ 32 characters).
@@ -303,6 +313,7 @@ ALLOWED_DEV_ORIGINS=dev.office.example
 - [ ] `JWT_SECRET` is at least 32 characters and not committed to git
 - [ ] `NODE_ENV=production` is set for the running process
 - [ ] HTTPS is configured; HTTP redirects to HTTPS
+- [ ] With `TRUST_PROXY`, the app port is reachable only from the reverse proxy (the default `127.0.0.1` bind, or a firewall when using `-H`)
 - [ ] Database user has no `CREATEDB` or superuser privileges
 - [ ] `uploads/` is on persistent disk and included in backups
 - [ ] `backups/` is on persistent disk if admins use Backup
@@ -313,7 +324,7 @@ ALLOWED_DEV_ORIGINS=dev.office.example
 After seeding the database, you can log in using the generated temporary admin account:
 
 - **Username**: `admin`
-- **Password**: written once to owner-only `initial-admin-credentials.txt` by `npx prisma db seed` / `npm run db:seed`
+- **Password**: written once to owner-only `initial-admin-credentials.txt` by `npm run db:seed`
 
 > **Note:** You will be required to change this temporary password on first login. Delete `initial-admin-credentials.txt` immediately afterward. All passwords must be at least 16 characters and include an uppercase letter, lowercase letter, number, and a symbol.
 
@@ -352,7 +363,7 @@ On **Admin**, the **Database** panel shows **Backup**, **Restore**, and **Reset*
 1. Install [Prerequisites](#prerequisites) and clone the repository.
 2. Create `.env` with `DATABASE_URL` and `JWT_SECRET` (see [Environment Configuration](#environment-configuration)).
 3. Create an empty PostgreSQL database and user (see [Database Setup](#database-setup)).
-4. Install dependencies and generate the Prisma Client: `npm ci`, then `npx prisma generate`.
+4. Install dependencies: `npm ci`.
 5. Run migrations and seed once so an Admin can sign in. Restore replaces this bootstrap data with the backup.
 6. Build and start the app in production mode (see [Production Deployment](#production-deployment)):
 
@@ -370,6 +381,7 @@ On **Admin**, the **Database** panel shows **Backup**, **Restore**, and **Reset*
 - **Sensitive actions:** Backup, Restore, and Reset all require admin password re-confirmation. Restore and Reset also replace existing database rows and overwrite the `uploads/` directory.
 - **JWT_SECRET:** May differ on the new server; existing browser sessions from the old server are not migrated. Users sign in again with accounts from the imported database.
 - **Application code:** Use `git clone` (or deploy the same revision) on the new server so the app matches the schema expected by the backup. If the old server ran a newer schema than the cloned code, align versions before importing.
+- **Backups from before the Prisma 8 upgrade** (taken while the app ran Prisma 7) are refused on restore. Upgrade the old server first, then take a new backup.
 - **Tools:** Backup and restore require the CLI tools installed in [Prerequisites](#prerequisites).
 
 ## Implementation Plan & Architecture
@@ -380,7 +392,7 @@ This section documents the architecture, database schema, security measures, and
 
 - **Full-Stack Framework**: Next.js 16+ (React) using the App Router.
 - **Database**: PostgreSQL.
-- **ORM**: Prisma.
+- **ORM**: Prisma 8 (`@prisma/orm-postgres`). The data contract is `src/prisma/contract.prisma`; the client is `db` from `src/lib/db.ts`.
 - **Authentication**: Custom implementation using strict session cookies (cleared on browser close) and Argon2id for password hashing. Passwords enforce a minimum 16 characters, with mandatory symbols, numbers, and mixed case.
 - **Styling**: Vanilla CSS with a glassmorphism dark-mode aesthetic on page panels; modals are fully opaque via `Modal.tsx` and `.modal-panel` in `globals.css`.
 
@@ -404,34 +416,35 @@ Reporting additions: **Finding** also stores `version`, `reviewStatus`, `authorI
 
 To add a new field to an existing model (e.g., `focus` on `Engagement`):
 
-1. Open `prisma/schema.prisma` and add the field to the desired model:
+1. Open `src/prisma/contract.prisma` and add the field to the desired model:
 
    ```prisma
    model Engagement {
-     id              String @id @default(uuid())
+     id              String  @id @onCreate(uuid())
      codeName        String
      focus           String?   // new field
      ...
    }
    ```
 
-2. Every change to `prisma/schema.prisma` must be followed with:
+2. Emit the contract and plan a migration from it:
 
    ```bash
-   npx prisma migrate dev --name describe_your_change
+   npx prisma contract emit
+   npx prisma migration plan --name describe_your_change
    ```
 
-   This creates a migration, updates the database, and regenerates the Prisma Client types.
+   Review the new folder under `migrations/app/`, then apply it to your development database with `npx prisma db migrate`, which also advances the `db` ref that the next plan starts from. Commit the contract source, the emitted `src/prisma/contract.json` and `contract.d.ts`, the migration folder, its snapshot under `migrations/snapshots/` and the updated `migrations/app/refs/db.json`.
 
 3. Update any affected UI components, forms, validation logic, or server actions as needed.
 
 ### Security Architecture
 
-1. **Authentication & Accounts**: Default `admin` account is generated via Prisma seed. `Admin` roles have full create/edit/delete access to all records. `User` roles can create, edit, and delete findings and screenshots; all other entities (engagements, clients, contacts, operators) are read-only for users. Every dashboard page refreshes the session against the database before reading confidential data. Only admins can access the Admin page (`/dashboard/users`), manage accounts, change the application-wide highlight colour, and back up, restore, or reset the database. Backup, restore, and reset require password re-confirmation. Creating a backup is a Server Action; browser download uses `GET /api/db/backup?file=…` with the Admin session and a five-minute signed grant in an `HttpOnly` cookie.
+1. **Authentication & Accounts**: Default `admin` account is generated via the seed script (`npm run db:seed`). `Admin` roles have full create/edit/delete access to all records. `User` roles can create, edit, and delete findings and screenshots; all other entities (engagements, clients, contacts, operators) are read-only for users. Every dashboard page refreshes the session against the database before reading confidential data. Only admins can access the Admin page (`/dashboard/users`), manage accounts, change the application-wide highlight colour, and back up, restore, or reset the database. Backup, restore, and reset require password re-confirmation. Creating a backup is a Server Action; browser download uses `GET /api/db/backup?file=…` with the Admin session and a five-minute signed grant in an `HttpOnly` cookie.
 2. **Session Management**: Sessions use `jose` JWTs stored in `HttpOnly`, `SameSite=Lax` cookies and a matching server-side `Session` row that logout revokes. Cookie expiration is intentionally omitted to keep browser-session behavior; both the signed token and database record expire after one day. Transactional admission retains at most ten active sessions per account.
 3. **Application Security**:
    - Next.js Edge Proxy (`src/proxy.ts`) enforces session checks and 90-day password rotation across all protected routes.
    - Next.js Server Actions reduce CSRF risk with built-in same-origin protections.
-   - Prisma automatically mitigates SQL injection by parameterizing all queries.
+   - Prisma automatically mitigates SQL injection by parameterizing all queries; raw SQL uses the `db.raw.sql` tag, which binds every interpolated value as a parameter.
    - React mitigates XSS by automatically escaping HTML elements on render.
    - Screenshots are stored with owner-only permissions and bounded aggregate/per-finding quotas. Deletion uses recoverable pending markers; dashboard startup, uploads, and backups reconcile disk files against database references, with cleanup failures recorded in audit output, detailed errors in server logs, and a warning shown to administrators. Failed dashboard reconciliation retries at most once per minute per process; uploads and backups still validate storage immediately. The authenticated `/api/uploads` route prevents IDOR and returns `no-store` responses.

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { before, describe, it } from 'node:test';
+import { before, describe, it, type TestContext } from 'node:test';
 import { NextRequest } from 'next/server';
 
 process.env.JWT_SECRET ??= 'test-only-jwt-secret-at-least-32-chars!!';
@@ -10,12 +10,27 @@ describe('getSessionFromRequest', () => {
 
   let encrypt: typeof import('./session').encrypt;
   let getSessionFromRequest: typeof import('./session').getSessionFromRequest;
-  let prisma: typeof import('@/lib/db').prisma;
+  let db: typeof import('@/lib/db').db;
 
   before(async () => {
     ({ encrypt, getSessionFromRequest } = await import('./session'));
-    ({ prisma } = await import('@/lib/db'));
+    ({ db } = await import('@/lib/db'));
   });
+
+  /** Stubs the session lookup chain (`Session.where(...)...first()`) for one test. */
+  function stubSessionLookup(t: TestContext, load: () => unknown) {
+    const sessions = db.orm.public.Session;
+    const where = sessions.where;
+    const lookup = {
+      select: () => lookup,
+      include: () => lookup,
+      first: async () => load(),
+    };
+    sessions.where = (() => lookup) as unknown as typeof where;
+    t.after(() => {
+      sessions.where = where;
+    });
+  }
 
   async function sessionRequest() {
     const token = await encrypt({
@@ -31,24 +46,16 @@ describe('getSessionFromRequest', () => {
   }
 
   it('rejects a signed session after its user is deleted', async (t) => {
-    const findUnique = prisma.session.findUnique;
-    prisma.session.findUnique = (async () => null) as unknown as typeof prisma.session.findUnique;
-    t.after(() => {
-      prisma.session.findUnique = findUnique;
-    });
+    stubSessionLookup(t, () => null);
 
     assert.equal(await getSessionFromRequest(await sessionRequest()), null);
   });
 
   it('rejects pre-migration tokens without querying an undefined session id', async (t) => {
-    const findUnique = prisma.session.findUnique;
     let queried = false;
-    prisma.session.findUnique = (async () => {
+    stubSessionLookup(t, () => {
       queried = true;
       return null;
-    }) as unknown as typeof prisma.session.findUnique;
-    t.after(() => {
-      prisma.session.findUnique = findUnique;
     });
     const token = await encrypt({
       sessionId: undefined as unknown as string,
@@ -65,15 +72,11 @@ describe('getSessionFromRequest', () => {
   });
 
   it('accepts a signed session for an existing user', async (t) => {
-    const findUnique = prisma.session.findUnique;
-    prisma.session.findUnique = (async () => ({
+    stubSessionLookup(t, () => ({
       userId,
       expiresAt: new Date(Date.now() + 60_000),
       user: { role: 'User', lastPasswordChange },
-    })) as unknown as typeof prisma.session.findUnique;
-    t.after(() => {
-      prisma.session.findUnique = findUnique;
-    });
+    }));
 
     assert.deepEqual(await getSessionFromRequest(await sessionRequest()), {
       sessionId: '22222222-2222-4222-8222-222222222222',
@@ -84,39 +87,27 @@ describe('getSessionFromRequest', () => {
   });
 
   it('rejects a signed session after admin password reset to epoch', async (t) => {
-    const findUnique = prisma.session.findUnique;
-    prisma.session.findUnique = (async () => ({
+    stubSessionLookup(t, () => ({
       userId,
       expiresAt: new Date(Date.now() + 60_000),
       user: { role: 'User', lastPasswordChange: new Date(0) },
-    })) as unknown as typeof prisma.session.findUnique;
-    t.after(() => {
-      prisma.session.findUnique = findUnique;
-    });
+    }));
 
     assert.equal(await getSessionFromRequest(await sessionRequest()), null);
   });
 
   it('rejects a correctly signed token after its session is revoked', async (t) => {
-    const findUnique = prisma.session.findUnique;
-    prisma.session.findUnique = (async () => null) as unknown as typeof prisma.session.findUnique;
-    t.after(() => {
-      prisma.session.findUnique = findUnique;
-    });
+    stubSessionLookup(t, () => null);
 
     assert.equal(await getSessionFromRequest(await sessionRequest()), null);
   });
 
   it('rejects an expired server-side session', async (t) => {
-    const findUnique = prisma.session.findUnique;
-    prisma.session.findUnique = (async () => ({
+    stubSessionLookup(t, () => ({
       userId,
       expiresAt: new Date(Date.now() - 1),
       user: { role: 'User', lastPasswordChange },
-    })) as unknown as typeof prisma.session.findUnique;
-    t.after(() => {
-      prisma.session.findUnique = findUnique;
-    });
+    }));
 
     assert.equal(await getSessionFromRequest(await sessionRequest()), null);
   });

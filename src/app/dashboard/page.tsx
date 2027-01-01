@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import { Crosshair, ShieldAlert, Building2, Zap, Contact } from 'lucide-react';
 import { EngagementCalendar } from './EngagementCalendar';
 import { extractScheduleEvents, getEngagementsOnDate } from '@/lib/engagement-schedule-events';
@@ -27,32 +27,35 @@ export default async function DashboardHome({
     operatorCount,
     engagements,
   ] = await Promise.all([
-    prisma.engagement.count({
-      where: { status: { notIn: ['Recon', 'Complete'] } },
-    }),
-    prisma.engagement.count({ where: { status: 'Recon' } }),
-    prisma.engagement.count({ where: { status: 'Complete' } }),
-    prisma.client.count(),
-    prisma.contact.count(),
-    prisma.finding.count(),
-    prisma.operator.count(),
-    prisma.engagement.findMany({
-      select: {
-        id: true,
-        codeName: true,
-        status: true,
-        startPrep: true,
-        endPrep: true,
-        startRecon: true,
-        endRecon: true,
-        startTesting: true,
-        endTesting: true,
-        startReporting: true,
-        endReporting: true,
-        outbrief: true,
-      },
-      orderBy: { codeName: 'asc' },
-    }),
+    db.orm.public.Engagement.where((e) => e.status.notIn(['Recon', 'Complete']))
+      .aggregate((a) => ({ count: a.count() }))
+      .then((r) => r.count),
+    db.orm.public.Engagement.where({ status: 'Recon' })
+      .aggregate((a) => ({ count: a.count() }))
+      .then((r) => r.count),
+    db.orm.public.Engagement.where({ status: 'Complete' })
+      .aggregate((a) => ({ count: a.count() }))
+      .then((r) => r.count),
+    db.orm.public.Client.aggregate((a) => ({ count: a.count() })).then((r) => r.count),
+    db.orm.public.Contact.aggregate((a) => ({ count: a.count() })).then((r) => r.count),
+    db.orm.public.Finding.aggregate((a) => ({ count: a.count() })).then((r) => r.count),
+    db.orm.public.Operator.aggregate((a) => ({ count: a.count() })).then((r) => r.count),
+    db.orm.public.Engagement.select(
+      'id',
+      'codeName',
+      'status',
+      'startPrep',
+      'endPrep',
+      'startRecon',
+      'endRecon',
+      'startTesting',
+      'endTesting',
+      'startReporting',
+      'endReporting',
+      'outbrief'
+    )
+      .orderBy((e) => e.codeName.asc())
+      .all(),
   ]);
 
   const calendarEngagements = engagements.map((engagement) => ({

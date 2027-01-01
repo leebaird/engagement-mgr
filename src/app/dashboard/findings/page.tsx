@@ -1,4 +1,4 @@
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import Link from 'next/link';
 import { buildDetailHrefs, buildPathQuery, buildSortHrefs } from '@/lib/list-view-params';
 import { DetailEyeLink } from '@/components/DetailEyeLink';
@@ -7,7 +7,7 @@ import { getSeverityStyle } from '@/lib/finding-severity';
 import { FindingsClient } from './FindingsClient';
 import { FindingDetailButton } from './FindingDetailButton';
 import { requireDashboardSession } from '@/lib/require-auth';
-import { Prisma } from '@prisma/client';
+import { orderByField } from '@prisma/orm-postgres/orm-client';
 import { parseListPage } from '@/lib/list-view-params';
 
 const PAGE_SIZE = 100;
@@ -40,45 +40,32 @@ export default async function FindingsPage({
   const sortDir = dir === 'desc' ? 'desc' : 'asc';
 
   const offset = (page - 1) * PAGE_SIZE;
-  const findingsWithSentinel: FindingListItem[] = sortCol === 'severity'
-    ? await prisma.$queryRaw(Prisma.sql`
-        SELECT "id", "title", "category", "severity", "createdAt", "updatedAt"
-        FROM "Finding"
-        ORDER BY CASE "severity"
-          WHEN 'Critical' THEN 1
-          WHEN 'High' THEN 2
-          WHEN 'Medium' THEN 3
-          WHEN 'Low' THEN 4
-          WHEN 'Info' THEN 5
-          ELSE 99
-        END ${sortDir === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`}, "id" ASC
-        LIMIT ${PAGE_SIZE + 1} OFFSET ${offset}
-      `)
-    : await prisma.finding.findMany({
-        select: {
-          id: true,
-          title: true,
-          category: true,
-          severity: true,
-          createdAt: true,
-          updatedAt: true,
-        },
-        orderBy: [{ [sortCol]: sortDir }, { id: 'asc' }],
-        skip: offset,
-        take: PAGE_SIZE + 1,
-      });
+  const findingsWithSentinel: FindingListItem[] = await db.orm.public.Finding
+    .select('id', 'title', 'category', 'severity', 'createdAt', 'updatedAt')
+    .orderBy([
+      sortCol === 'severity'
+        ? (f, { fns }) =>
+            fns.raw`CASE ${f.severity}
+              WHEN 'Critical' THEN 1
+              WHEN 'High' THEN 2
+              WHEN 'Medium' THEN 3
+              WHEN 'Low' THEN 4
+              WHEN 'Info' THEN 5
+              ELSE 99
+            END`.returns('pg/int4@1')[sortDir]()
+        : orderByField(db.orm.public.Finding, sortCol, sortDir, ['title', 'category', 'createdAt', 'updatedAt']),
+      (f) => f.id.asc(),
+    ])
+    .offset(offset)
+    .limit(PAGE_SIZE + 1)
+    .all();
   const hasNextPage = findingsWithSentinel.length > PAGE_SIZE;
   const findings = findingsWithSentinel.slice(0, PAGE_SIZE);
 
   const sortHrefs = buildSortHrefs('/dashboard/findings', currentParams, sortCol, sortDir);
 
   const rawDetail = detail
-    ? await prisma.finding.findUnique({
-        where: { id: detail },
-        include: {
-          engagementContext: true,
-        },
-      })
+    ? await db.orm.public.Finding.where({ id: detail }).include('engagementContext').first()
     : null;
 
   const detailFinding = rawDetail

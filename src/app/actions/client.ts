@@ -1,5 +1,5 @@
 'use server';
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { isAdminError, requireAdminAuth } from '@/lib/require-admin';
@@ -30,17 +30,15 @@ export async function createClient(_prevState: unknown, formData: FormData) {
   const { companyName, address, city, state, zip, phoneNumber, website, notes } = parsed.data;
 
   try {
-    await prisma.client.create({
-      data: {
-        company: companyName,
-        address,
-        city,
-        state,
-        zip,
-        phone: phoneNumber,
-        website,
-        notes,
-      },
+    await db.orm.public.Client.create({
+      company: companyName,
+      address,
+      city,
+      state,
+      zip,
+      phone: phoneNumber,
+      website,
+      notes,
     });
   } catch {
     return { error: 'Failed to create client.' };
@@ -74,19 +72,17 @@ export async function updateClient(id: string, data: {
   }
 
   try {
-    await prisma.client.update({
-      where: { id: idParsed.data },
-      data: {
-        company: parsed.data.company,
-        address: parsed.data.address,
-        city: parsed.data.city,
-        state: parsed.data.state,
-        zip: parsed.data.zip,
-        website: parsed.data.website,
-        phone: parsed.data.phone,
-        notes: parsed.data.notes,
-      },
+    const updated = await db.orm.public.Client.where({ id: idParsed.data }).updateFirst({
+      company: parsed.data.company,
+      address: parsed.data.address,
+      city: parsed.data.city,
+      state: parsed.data.state,
+      zip: parsed.data.zip,
+      website: parsed.data.website,
+      phone: parsed.data.phone,
+      notes: parsed.data.notes,
     });
+    if (!updated) throw new Error('Client not found');
     revalidatePath('/dashboard/clients');
     return { success: true };
   } catch {
@@ -126,7 +122,8 @@ export async function deleteClient(id: string) {
   }
 
   try {
-    await prisma.client.delete({ where: { id: idParsed.data } });
+    const deleted = await db.orm.public.Client.where({ id: idParsed.data }).deleteFirst();
+    if (!deleted) throw new Error('Client not found');
     revalidatePath('/dashboard/clients');
     return { success: true };
   } catch {

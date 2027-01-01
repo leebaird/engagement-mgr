@@ -5,8 +5,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { FindingMarkdown } from '@/components/FindingMarkdown';
 import { findingContentSchema, readinessIssues, mayReview } from './reporting';
 import { generateReportPdf } from './report-pdf';
+import { lexFindingMarkdown, MAX_MARKDOWN_EMPHASIS_DELIMITERS } from './markdown-lex';
 import { normalizeScreenshot } from './normalize-screenshot';
-import type { Prisma } from '@prisma/client';
+import type { Queryable } from './db';
 import {
   assertReportBlueprintUnchanged,
   loadReportEditorFindings,
@@ -31,17 +32,35 @@ describe('reporting security and content', () => {
     const fixtures = Array.from({ length: 501 }, (_, index) => ({
       id: String(index), title: `Finding ${String(index).padStart(3, '0')}`, engagementId,
     }));
-    const queries: Prisma.FindingFindManyArgs[] = [];
-    const tx = {
-      finding: {
-        findMany: async (args: Prisma.FindingFindManyArgs) => {
-          queries.push(args);
-          assert.equal(args.where?.engagementId, engagementId);
-          const ids = (args.where?.id as Prisma.StringFilter | undefined)?.in as string[] | undefined;
-          return fixtures.filter((f) => !ids || ids.includes(f.id)).slice(0, args.take!);
+    type FindingQuery = { where: Record<string, unknown>; limit?: number };
+    const queries: FindingQuery[] = [];
+    // Mirrors the immutable Finding query chain: include/orderBy are recorded as no-ops, equality and
+    // `finding.id.in(ids)` filters are merged into a Prisma 7 style `where` object for assertions.
+    const findingQuery = (query: FindingQuery) => {
+      const chain = {
+        include: () => chain,
+        orderBy: () => chain,
+        where: (filter: Record<string, unknown> | ((finding: unknown) => Record<string, unknown>)) =>
+          findingQuery({
+            ...query,
+            where: {
+              ...query.where,
+              ...(typeof filter === 'function'
+                ? filter({ id: { in: (ids: string[]) => ({ id: { in: ids } }) } })
+                : filter),
+            },
+          }),
+        limit: (limit: number) => findingQuery({ ...query, limit }),
+        all: async () => {
+          queries.push(query);
+          assert.equal(query.where.engagementId, engagementId);
+          const ids = (query.where.id as { in?: string[] } | undefined)?.in;
+          return fixtures.filter((f) => !ids || ids.includes(f.id)).slice(0, query.limit!);
         },
-      },
-    } as unknown as Prisma.TransactionClient;
+      };
+      return chain;
+    };
+    const tx = { orm: { public: { Finding: findingQuery({ where: {} }) } } } as unknown as Queryable;
     const selected = ['500', '0'];
     const editor = await loadReportEditorFindings(tx, engagementId, selected);
     assert.equal(editor.hasMore, true);
@@ -122,6 +141,25 @@ describe('reporting security and content', () => {
     assert.match(html, /&lt;script&gt;/);
     assert.doesNotMatch(html, /<script|<img|href=|src=/);
     assert.match(html, /<pre><code>GET \/test/);
+  });
+  it('checks brace-heavy imported text for placeholders in linear time', () => {
+    const braces = '{'.repeat(20_000);
+    const started = performance.now();
+    const issues = readinessIssues({ ...content, observation: braces, remediation: braces }, ['Evidence']);
+    assert.ok(performance.now() - started < 250, 'placeholder check took too long');
+    assert.deepEqual(issues, []);
+    assert.deepEqual(readinessIssues({ ...content, observation: '{{{host}}}' }, ['Evidence']), [
+      'Unresolved template placeholders.',
+    ]);
+  });
+  it('shows text with excessive emphasis delimiters as plain text without slow Markdown parsing', () => {
+    const text = '_***a'.repeat(2000);
+    const started = performance.now();
+    const html = renderToStaticMarkup(createElement(FindingMarkdown, { text }));
+    assert.ok(performance.now() - started < 250, 'Markdown rendering took too long');
+    assert.equal(html, `<div class="finding-markdown"><p>${text}</p></div>`);
+    assert.equal(lexFindingMarkdown('*'.repeat(MAX_MARKDOWN_EMPHASIS_DELIMITERS + 1)), null);
+    assert.notEqual(lexFindingMarkdown('**bold** and _em_'), null);
   });
   it('produces a real PDF from structured data with no active links', async () => {
     const pdf = await generateReportPdf(

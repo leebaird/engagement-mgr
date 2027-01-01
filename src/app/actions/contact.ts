@@ -1,5 +1,5 @@
 'use server';
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { isAdminError, requireAdminAuth } from '@/lib/require-admin';
@@ -29,9 +29,7 @@ export async function createContact(_prevState: unknown, formData: FormData) {
   const { clientId, name, title, team, email, phoneNumber, notes } = parsed.data;
 
   try {
-    await prisma.contact.create({
-      data: { clientId, name, title, team, email, phone: phoneNumber, notes },
-    });
+    await db.orm.public.Contact.create({ clientId, name, title, team, email, phone: phoneNumber, notes });
   } catch {
     return { error: 'Failed to create contact.' };
   }
@@ -66,10 +64,10 @@ export async function updateContact(id: string, _prevState: unknown, formData: F
   const { clientId, name, title, team, email, phoneNumber, notes } = parsed.data;
 
   try {
-    await prisma.contact.update({
-      where: { id: idParsed.data },
-      data: { clientId, name, title, team, email, phone: phoneNumber, notes },
+    const updated = await db.orm.public.Contact.where({ id: idParsed.data }).updateFirst({
+      clientId, name, title, team, email, phone: phoneNumber, notes,
     });
+    if (!updated) throw new Error('Contact not found');
     revalidatePath('/dashboard/contacts');
     return { success: 'Contact updated successfully.' };
   } catch {
@@ -100,7 +98,8 @@ export async function deleteContact(id: string) {
   }
 
   try {
-    await prisma.contact.delete({ where: { id: idParsed.data } });
+    const deleted = await db.orm.public.Contact.where({ id: idParsed.data }).deleteFirst();
+    if (!deleted) throw new Error('Contact not found');
     revalidatePath('/dashboard/contacts');
     return { success: true };
   } catch {

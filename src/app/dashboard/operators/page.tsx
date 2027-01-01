@@ -1,4 +1,5 @@
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
+import { orderByField } from '@prisma/orm-postgres/orm-client';
 import { requireDashboardSession } from '@/lib/require-auth';
 import Link from 'next/link';
 import { buildDetailHrefs, buildPathQuery, buildSortHrefs } from '@/lib/list-view-params';
@@ -29,9 +30,9 @@ export default async function OperatorsPage({
   const sortDir = dir === 'desc' ? 'desc' : 'asc';
 
   // Single query (title sort finishes in memory)
-  const operatorsRaw = await prisma.operator.findMany(
-    sortCol === 'title' ? undefined : { orderBy: { [sortCol]: sortDir } }
-  );
+  const operatorsRaw = await db.orm.public.Operator
+    .with((q) => sortCol !== 'title' && q.orderBy(orderByField(db.orm.public.Operator, sortCol, sortDir, ['name', 'email', 'phoneNumber'])))
+    .all();
   const operators =
     sortCol === 'title' ? sortOperatorsByTitle(operatorsRaw, sortDir) : operatorsRaw;
 

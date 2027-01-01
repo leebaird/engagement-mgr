@@ -1,8 +1,7 @@
 'use server';
 
-import { prisma } from '@/lib/db';
+import { db, type Transaction } from '@/lib/db';
 import * as argon2 from 'argon2';
-import type { Prisma } from '@prisma/client';
 import { isAdminError, requireAdminAuth } from '@/lib/require-admin';
 import { validatePasswordComplexity, ARGON2_OPTIONS } from '@/lib/auth/password';
 import { firstZodError, userIdSchema } from '@/lib/validation/common';
@@ -16,15 +15,17 @@ import { logAuditEvent } from '@/lib/audit-log';
 class LastAdminError extends Error {}
 
 async function wouldRemoveLastAdmin(
-  tx: Prisma.TransactionClient,
+  tx: Transaction,
   userId: string,
   newRole: 'Admin' | 'User'
 ): Promise<boolean> {
-  const user = await tx.user.findUnique({ where: { id: userId }, select: { role: true } });
+  const user = await tx.orm.public.User.where({ id: userId }).select('role').first();
   if (!user || user.role !== 'Admin' || newRole === 'Admin') {
     return false;
   }
-  const adminCount = await tx.user.count({ where: { role: 'Admin' } });
+  const { count: adminCount } = await tx.orm.public.User.where({ role: 'Admin' }).aggregate((u) => ({
+    count: u.count(),
+  }));
   return adminCount <= 1;
 }
 
@@ -59,21 +60,18 @@ export async function createUser(_prevState: unknown, formData: FormData) {
   }
 
   try {
-    const existing = await prisma.user.findUnique({ where: { username } });
+    const existing = await db.orm.public.User.where({ username }).first();
     if (existing) {
       return { error: 'Username already exists.', fields: { username, role } };
     }
 
     const passwordHash = await argon2.hash(password, ARGON2_OPTIONS);
 
-    createdUserId = (await prisma.user.create({
-      data: {
-        username,
-        passwordHash,
-        role,
-        lastPasswordChange: new Date(0), // Force password change on first login
-      },
-      select: { id: true },
+    createdUserId = (await db.orm.public.User.select('id').create({
+      username,
+      passwordHash,
+      role,
+      lastPasswordChange: new Date(0), // Force password change on first login
     })).id;
   } catch {
     await logAuditEvent('user.create', auth.userId, 'failure', { role });
@@ -110,12 +108,19 @@ export async function updateUser(id: string, _prevState: unknown, formData: Form
   const auditDetails = { targetUserId: idParsed.data, role, passwordReset: Boolean(password) };
 
   try {
-    const existing = await prisma.user.findFirst({ where: { username, NOT: { id: idParsed.data } } });
+    const existing = await db.orm.public.User.where({ username })
+      .where((u) => u.id.neq(idParsed.data))
+      .first();
     if (existing) {
       return { error: 'Username already exists.' };
     }
 
-    const data: Prisma.UserUpdateInput = {
+    const data: {
+      username: string;
+      role: 'Admin' | 'User';
+      passwordHash?: string;
+      lastPasswordChange?: Date;
+    } = {
       username,
       role,
     };
@@ -130,16 +135,14 @@ export async function updateUser(id: string, _prevState: unknown, formData: Form
       data.lastPasswordChange = new Date(0); // Force password change on next login
     }
 
-    await prisma.$transaction(async (tx) => {
+    await db.transaction(async (tx) => {
       if (await wouldRemoveLastAdmin(tx, idParsed.data, role)) {
         throw new LastAdminError();
       }
-      await tx.user.update({
-        where: { id: idParsed.data },
-        data,
-      });
+      const updated = await tx.orm.public.User.where({ id: idParsed.data }).updateFirst(data);
+      if (!updated) throw new Error('User not found');
       if (password) {
-        await tx.session.deleteMany({ where: { userId: idParsed.data } });
+        await tx.orm.public.Session.where({ userId: idParsed.data }).deleteAll();
       }
     }, { isolationLevel: 'Serializable' });
 
@@ -191,11 +194,12 @@ export async function deleteUser(id: string) {
   }
 
   try {
-    await prisma.$transaction(async (tx) => {
+    await db.transaction(async (tx) => {
       if (await wouldRemoveLastAdmin(tx, userId, 'User')) {
         throw new LastAdminError();
       }
-      await tx.user.delete({ where: { id: userId } });
+      const deleted = await tx.orm.public.User.where({ id: userId }).deleteFirst();
+      if (!deleted) throw new Error('User not found');
     }, { isolationLevel: 'Serializable' });
 
     await logAuditEvent('user.delete', session.userId, 'success', { targetUserId: userId });

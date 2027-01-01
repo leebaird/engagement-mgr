@@ -10,12 +10,12 @@ describe('proxy', () => {
 
   let proxy: typeof import('./proxy').proxy;
   let encrypt: typeof import('@/lib/auth/session').encrypt;
-  let prisma: typeof import('@/lib/db').prisma;
+  let db: typeof import('@/lib/db').db;
 
   before(async () => {
     ({ proxy } = await import('./proxy'));
     ({ encrypt } = await import('@/lib/auth/session'));
-    ({ prisma } = await import('@/lib/db'));
+    ({ db } = await import('@/lib/db'));
   });
 
   async function request(path: string, lastPasswordChange?: string) {
@@ -73,22 +73,30 @@ describe('proxy', () => {
 
   it('only skips the login page for a session the database still accepts', async (t) => {
     const lastPasswordChange = new Date(daysAgo(1));
-    const findUnique = prisma.session.findUnique;
+    // Stub the session lookup chain (`Session.where(...)...first()`) with the row below.
+    let storedSession: unknown = null;
+    const sessions = db.orm.public.Session;
+    const where = sessions.where;
+    const lookup = {
+      select: () => lookup,
+      include: () => lookup,
+      first: async () => storedSession,
+    };
+    sessions.where = (() => lookup) as unknown as typeof where;
     t.after(() => {
-      prisma.session.findUnique = findUnique;
+      sessions.where = where;
     });
 
-    prisma.session.findUnique = (async () => null) as unknown as typeof prisma.session.findUnique;
     const revoked = await proxy(await request('/login', lastPasswordChange.toISOString()));
     assert.equal(redirectPath(revoked), null);
     // The revoked cookie is cleared so later visits stop detouring through its stale claims.
     assert.match(revoked.headers.get('set-cookie') ?? '', /^session=;.*Expires=Thu, 01 Jan 1970/);
 
-    prisma.session.findUnique = (async () => ({
+    storedSession = {
       userId,
       expiresAt: new Date(Date.now() + 60_000),
       user: { role: 'User', lastPasswordChange },
-    })) as unknown as typeof prisma.session.findUnique;
+    };
     const live = await proxy(await request('/login', lastPasswordChange.toISOString()));
     assert.equal(redirectPath(live), '/dashboard');
     assert.equal(live.headers.get('set-cookie'), null);

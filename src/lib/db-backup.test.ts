@@ -8,6 +8,7 @@ import {
   assertExtractedPathsContained,
   assertZipEntriesSafe,
   extractBackupArchive,
+  isPrisma8DumpContents,
   replaceDirectoryDuringOperation,
 } from './db-backup';
 import { MAX_SCREENSHOT_BYTES } from './validation/upload';
@@ -155,6 +156,29 @@ describe('backup archive validation', () => {
   });
 });
 
+describe('backup version', () => {
+  it('accepts dumps of a Prisma 8 database and refuses Prisma 7 dumps', () => {
+    assert.equal(
+      isPrisma8DumpContents(
+        [
+          '214; 1259 16385 TABLE public User em',
+          '215; 1259 16390 TABLE prisma signatures em',
+        ].join('\n')
+      ),
+      true
+    );
+    assert.equal(
+      isPrisma8DumpContents(
+        [
+          '201; 1259 16385 TABLE public _prisma_migrations em',
+          '202; 1259 16394 TABLE public "User" em',
+        ].join('\n')
+      ),
+      false
+    );
+  });
+});
+
 describe('extracted path validation', () => {
   it('rejects symlinks before restored uploads are installed', async () => {
     const root = await mkdtemp(join(tmpdir(), 'em-backup-test-'));
@@ -203,7 +227,7 @@ describe('directory replacement', () => {
     const current = join(root, 'uploads');
     const prepared = join(root, 'prepared');
     const database = {
-      $transaction: async (operation: () => Promise<void>) => {
+      transaction: async (operation: () => Promise<void>) => {
         await operation();
         throw new Error('database commit failed');
       },
@@ -217,7 +241,7 @@ describe('directory replacement', () => {
       await assert.rejects(
         () =>
           replaceDirectoryDuringOperation(current, prepared, () =>
-            database.$transaction(async () => {})
+            database.transaction(async () => {})
           ),
         /database commit failed/
       );

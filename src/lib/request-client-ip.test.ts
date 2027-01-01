@@ -30,15 +30,37 @@ describe('resolveClientIp', () => {
     );
   });
 
-  it('uses the first X-Forwarded-For hop when trustProxy is true', () => {
+  it('uses the right-most X-Forwarded-For entry when trustProxy is true', () => {
     assert.equal(
       resolveClientIp({
         trustProxy: true,
-        forwardedFor: '203.0.113.50, 10.0.0.1',
+        forwardedFor: '203.0.113.50',
         realIp: '198.51.100.10',
       }),
       '203.0.113.50'
     );
+    assert.equal(
+      resolveClientIp({
+        trustProxy: true,
+        forwardedFor: '203.0.113.50, 198.51.100.7 ,',
+        realIp: null,
+      }),
+      '198.51.100.7'
+    );
+  });
+
+  it('ignores client-supplied entries that a proxy appended to', () => {
+    const proxySawClient = '198.51.100.7';
+    for (const spoofed of ['1.1.1.1', '2.2.2.2', '10.0.0.1, 3.3.3.3']) {
+      assert.equal(
+        resolveClientIp({
+          trustProxy: true,
+          forwardedFor: `${spoofed}, ${proxySawClient}`,
+          realIp: null,
+        }),
+        proxySawClient
+      );
+    }
   });
 
   it('falls back to X-Real-IP when X-Forwarded-For is absent', () => {

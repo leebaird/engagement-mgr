@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import Link from 'next/link';
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
+import { escapeLikePattern } from '@/lib/like-pattern';
 import { requireDashboardSession } from '@/lib/require-auth';
 import { findingContentSchema } from '@/lib/reporting';
 import { buildPathQuery } from '@/lib/list-view-params';
@@ -33,39 +34,27 @@ export default async function TemplatesPage({
     pending: params.pending,
   };
 
-  const templates = await prisma.findingTemplate.findMany({
-    where: {
-      approved: showPending ? false : true,
-      title: { contains: (params.q ?? '').slice(0, 200), mode: 'insensitive' },
-      ...(params.severity ? { severity: params.severity.slice(0, 20) } : {}),
-      ...(params.category
-        ? {
-            category: {
-              contains: params.category.slice(0, 200),
-              mode: 'insensitive' as const,
-            },
-          }
-        : {}),
-    },
-    orderBy: { title: 'asc' },
-    take: 100,
-  });
+  const category = params.category?.slice(0, 200);
+  const templates = await db.orm.public.FindingTemplate
+    .where({ approved: showPending ? false : true })
+    .where((t) => t.title.ilike(`%${escapeLikePattern((params.q ?? '').slice(0, 200))}%`))
+    .with((q) => params.severity && q.where({ severity: params.severity.slice(0, 20) }))
+    .with((q) => category && q.where((t) => t.category.ilike(`%${escapeLikePattern(category)}%`)))
+    .orderBy((t) => t.title.asc())
+    .limit(100)
+    .all();
 
   const detail =
     params.detail && z.uuid().safeParse(params.detail).success
-      ? await prisma.findingTemplate.findFirst({
-          where: {
-            id: params.detail,
-            ...(isAdmin ? {} : { approved: true }),
-          },
-        })
+      ? await db.orm.public.FindingTemplate.where(
+          isAdmin ? { id: params.detail } : { id: params.detail, approved: true }
+        ).first()
       : null;
   const detailContent = detail ? findingContentSchema.parse(detail.content) : null;
   const engagements = detail?.approved
-    ? await prisma.engagement.findMany({
-        select: { id: true, codeName: true },
-        orderBy: { codeName: 'asc' },
-      })
+    ? await db.orm.public.Engagement.select('id', 'codeName')
+        .orderBy((e) => e.codeName.asc())
+        .all()
     : [];
 
   const addHref = buildPathQuery('/dashboard/templates', listParams, {

@@ -4,7 +4,7 @@ import { lstat } from 'fs/promises';
 import { Readable } from 'stream';
 import { getSession, isPasswordRotationRequired } from '@/lib/auth/session';
 import { ensureUploadsDirectory, resolveUploadFilePath } from '@/lib/uploads-path';
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 
 export async function GET(
   _request: NextRequest,
@@ -25,10 +25,9 @@ export async function GET(
   }
 
   // Only serve files that are registered screenshot records (not orphan/path-only hits)
-  const screenshot = await prisma.screenshot.findFirst({
-    where: { filePath: resolvedParams.filename },
-    select: { id: true },
-  });
+  const screenshot = await db.orm.public.Screenshot.where({ filePath: resolvedParams.filename })
+    .select('id')
+    .first();
 
   if (!screenshot) {
     return new NextResponse('File not found', { status: 404 });

@@ -1,10 +1,10 @@
 import { z } from 'zod';
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import { requireDashboardSession } from '@/lib/require-auth';
 import { saveReport, issueReport } from '@/app/actions/reports';
 import { findingContent, readinessIssues } from '@/lib/reporting';
 import { MAX_FINDINGS_PER_ENGAGEMENT } from '@/lib/finding-capacity';
-import { loadReportEditorFindings } from '@/lib/report-service';
+import { loadReportEditorFindings, reportFindingIds } from '@/lib/report-service';
 import { PageHeader } from '@/components/PageHeader';
 
 export default async function ReportsPage({
@@ -19,36 +19,26 @@ export default async function ReportsPage({
 }) {
   const actor = await requireDashboardSession();
   const params = await searchParams;
-  const engagements = await prisma.engagement.findMany({
-    select: { id: true, codeName: true },
-    orderBy: { codeName: 'asc' },
-  });
+  const engagements = await db.orm.public.Engagement.select('id', 'codeName')
+    .orderBy((e) => e.codeName.asc())
+    .all();
   const engagement =
     params.engagement && z.uuid().safeParse(params.engagement).success
-      ? await prisma.engagement.findUnique({
-          where: { id: params.engagement },
-          include: {
-            report: true,
-            issuedReports: {
-              select: {
-                id: true,
-                title: true,
-                version: true,
-                createdAt: true,
-                sha256: true,
-              },
-              orderBy: { version: 'desc' },
-            },
-          },
-        })
+      ? await db.orm.public.Engagement.where({ id: params.engagement })
+          .include('report')
+          .include('issuedReports', (issuedReports) =>
+            issuedReports
+              .select('id', 'title', 'version', 'createdAt', 'sha256')
+              .orderBy((r) => r.version.desc())
+          )
+          .first()
       : null;
   const editor = engagement
-    ? await loadReportEditorFindings(prisma, engagement.id, engagement.report?.findingIds ?? [])
+    ? await loadReportEditorFindings(db, engagement.id, reportFindingIds(engagement.report?.findingIds ?? null))
     : null;
-  const selected =
-    engagement?.report?.findingIds ??
-    editor?.findings.map((f) => f.id) ??
-    [];
+  const selected = engagement?.report?.findingIds
+    ? reportFindingIds(engagement.report.findingIds)
+    : editor?.findings.map((f) => f.id) ?? [];
   return (
     <div className="page-container">
       <PageHeader title="Engagement Reports" showAddButton={false} />

@@ -1,4 +1,5 @@
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
+import { orderByField } from '@prisma/orm-postgres/orm-client';
 import { requireDashboardSession } from '@/lib/require-auth';
 import Link from 'next/link';
 import { buildDetailHrefs, buildPathQuery, buildSortHrefs } from '@/lib/list-view-params';
@@ -28,23 +29,22 @@ export default async function ContactsPage({
   const sortCol = sort && validSortColumns.includes(sort) ? sort : 'name';
   const sortDir = dir === 'desc' ? 'desc' : 'asc';
 
-  type ContactOrderBy = NonNullable<Parameters<typeof prisma.contact.findMany>[0]>['orderBy'];
+  type ContactOrderBy = 'phone' | 'name' | 'email';
   let orderBy: ContactOrderBy | undefined;
   if (sortCol === 'title' || sortCol === 'client') {
     orderBy = undefined;
   } else if (sortCol === 'phoneNumber') {
-    orderBy = { phone: sortDir };
+    orderBy = 'phone';
   } else if (sortCol === 'name') {
-    orderBy = { name: sortDir };
+    orderBy = 'name';
   } else {
-    orderBy = { email: sortDir };
+    orderBy = 'email';
   }
 
   // Single query. Title and client sorts finish in memory.
-  const contactsRaw = await prisma.contact.findMany({
-    include: { client: true },
-    orderBy,
-  });
+  const contactsRaw = await db.orm.public.Contact.include('client')
+    .with((q) => orderBy !== undefined && q.orderBy(orderByField(db.orm.public.Contact, orderBy, sortDir, ['phone', 'name', 'email'])))
+    .all();
   const contacts =
     sortCol === 'title'
       ? sortContactsByTitle(contactsRaw, sortDir)
@@ -54,7 +54,7 @@ export default async function ContactsPage({
 
   const needsClients = (isAdmin && create === '1') || Boolean(detail);
   const clients = needsClients
-    ? await prisma.client.findMany({ orderBy: { company: 'asc' } })
+    ? await db.orm.public.Client.orderBy((c) => c.company.asc()).all()
     : [];
 
   const sortHrefs = buildSortHrefs('/dashboard/contacts', currentParams, sortCol, sortDir);

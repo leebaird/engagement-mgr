@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
-import { prisma } from '@/lib/db';
+import { db as database } from '@/lib/db';
+import { orderByField } from '@prisma/orm-postgres/orm-client';
 import Link from 'next/link';
 import { Upload, Download, Trash2 } from 'lucide-react';
 import { buildDetailHrefs, buildPathQuery, buildSortHrefs } from '@/lib/list-view-params';
@@ -161,10 +162,9 @@ export default async function UsersPage({
   const sortDir = dir === 'desc' ? 'desc' : 'asc';
 
   const [users, highlightColor] = await Promise.all([
-    prisma.user.findMany({
-      select: { id: true, username: true, role: true, createdAt: true, updatedAt: true, lastPasswordChange: true, lastLogin: true },
-      orderBy: { [sortCol]: sortDir }
-    }),
+    database.orm.public.User.select('id', 'username', 'role', 'createdAt', 'updatedAt', 'lastPasswordChange', 'lastLogin')
+      .orderBy(orderByField(database.orm.public.User, sortCol, sortDir, ['username', 'role', 'lastLogin']))
+      .all(),
     getHighlightColor(),
   ]);
 
