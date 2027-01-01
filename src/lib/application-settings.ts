@@ -1,4 +1,4 @@
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import {
   APPLICATION_SETTING_ID,
   isHighlightColor,
@@ -6,10 +6,9 @@ import {
 } from '@/lib/highlight-color';
 
 export async function getHighlightColor(): Promise<HighlightColor> {
-  const settings = await prisma.applicationSetting.findUnique({
-    where: { id: APPLICATION_SETTING_ID },
-    select: { highlightColor: true },
-  });
+  const settings = await db.orm.public.ApplicationSetting.where({ id: APPLICATION_SETTING_ID })
+    .select('highlightColor')
+    .first();
 
   return isHighlightColor(settings?.highlightColor) ? settings.highlightColor : 'Pink';
 }

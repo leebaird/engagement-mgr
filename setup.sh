@@ -6,7 +6,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
 DB_NAME="engagement_manager"
-NODE_INSTALL_MAJOR="${NODE_INSTALL_MAJOR:-22}"
+NODE_INSTALL_MAJOR="${NODE_INSTALL_MAJOR:-26}"
 APT_PACKAGES=(postgresql postgresql-client postgresql-contrib zip)
 
 NONINTERACTIVE=false
@@ -100,10 +100,8 @@ check_os() {
 
 node_version_ok() {
   node -e '
-const [major, minor] = process.versions.node.split(".").map(Number);
-const ok =
-  major >= 24 ||
-  (major === 22 && minor >= 12);
+const [major] = process.versions.node.split(".").map(Number);
+const ok = major >= 26;
 process.exit(ok ? 0 : 1);
 ' >/dev/null 2>&1
 }
@@ -114,7 +112,7 @@ install_system_packages() {
   sudo apt-get install -y ca-certificates "${APT_PACKAGES[@]}"
 
   if ! node_version_ok 2>/dev/null; then
-    die "Install a supported Node.js release (${NODE_INSTALL_MAJOR}.x with >=22.12, or >=24) from a trusted package source, then rerun setup."
+    die "Install a supported Node.js release (${NODE_INSTALL_MAJOR}.x LTS or newer) from a trusted package source, then rerun setup."
   fi
 
   success "System packages installed"
@@ -357,10 +355,9 @@ install_node_dependencies() {
   npm ci
   success "npm dependencies installed"
 
-  # npm blocks dependency install scripts, so Prisma does not generate its client during install.
-  info "Generating Prisma Client..."
-  npx --no-install prisma generate
-  success "Prisma Client generated"
+  info "Emitting the Prisma contract..."
+  npx --no-install prisma contract emit
+  success "Prisma contract emitted"
 }
 
 run_database_setup() {

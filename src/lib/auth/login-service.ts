@@ -1,4 +1,4 @@
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import {
   consumeLoginRateLimitAttempt,
   releaseLoginRateLimitAttempt,
@@ -27,7 +27,7 @@ export async function authenticateLogin(
     return { status: 'limited', retryAfterMinutes: rateLimit.retryAfterMinutes };
   }
 
-  const user = await prisma.user.findUnique({ where: { username } });
+  const user = await db.orm.public.User.where({ username }).first();
   if (!user) {
     const dummyVerification = await verifyAgainstDummyHash(password);
     return { status: dummyVerification === 'busy' ? 'busy' : 'invalid' };
@@ -38,10 +38,7 @@ export async function authenticateLogin(
   if (passwordResult === 'invalid') return { status: 'invalid' };
 
   await releaseLoginRateLimitAttempt(clientIp, username);
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { lastLogin: new Date() },
-  });
+  await db.orm.public.User.where({ id: user.id }).updateFirst({ lastLogin: new Date() });
   return {
     status: 'authenticated',
     userId: user.id,

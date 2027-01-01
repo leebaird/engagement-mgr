@@ -1,42 +1,39 @@
-import type { Prisma } from '@prisma/client';
+import type { Queryable, Transaction } from '@/lib/db';
 import { findingContent, WorkflowError } from '@/lib/reporting';
 
-export const revisionInclude = {
-  engagementContext: true,
-  screenshots: {
-    orderBy: [{ sortOrder: 'asc' as const }, { id: 'asc' as const }],
-  },
-};
+/** A finding with the relations that make up a revision's content. */
+export function findingsWithRevisionData(q: Queryable) {
+  return q.orm.public.Finding.include('engagementContext').include('screenshots', (screenshots) =>
+    screenshots.orderBy([(s) => s.sortOrder.asc(), (s) => s.id.asc()])
+  );
+}
+
+export type FindingWithRevisionData = NonNullable<
+  Awaited<ReturnType<ReturnType<typeof findingsWithRevisionData>['first']>>
+>;
 
 export async function changeFinding(
-  tx: Prisma.TransactionClient,
+  tx: Transaction,
   id: string,
   version: number,
   actorId: string,
   reason: string,
-  change: (
-    finding: Prisma.FindingGetPayload<{ include: typeof revisionInclude }>
-  ) => Promise<void>
+  change: (finding: FindingWithRevisionData) => Promise<void>
 ) {
-  const previous = await tx.finding.findUnique({
-    where: { id },
-    include: revisionInclude,
-  });
+  const previous = await findingsWithRevisionData(tx).where({ id }).first();
   if (!previous || previous.version !== version)
     throw new WorkflowError('This finding changed. Reload before saving.');
   if (version >= 1000)
     throw new WorkflowError(
       'This finding has reached its 1000-revision limit.'
     );
-  const locked = await tx.finding.updateMany({
-    where: { id, version },
-    data: { version: { increment: 1 }, reviewStatus: 'Draft' },
-  });
-  if (locked.count !== 1)
+  const locked = await tx.orm.public.Finding.where({ id, version }).updateAndCount((finding, { fns }) => ({
+    version: fns.raw`${finding.version} + 1`.returns('pg/int4@1'),
+    reviewStatus: 'Draft',
+  }));
+  if (locked !== 1)
     throw new WorkflowError('This finding changed. Reload before saving.');
-  await tx.findingRevision.upsert({
-    where: { findingId_version: { findingId: id, version } },
-    update: {},
+  await tx.orm.public.FindingRevision.upsert({
     create: {
       findingId: id,
       version,
@@ -44,20 +41,17 @@ export async function changeFinding(
       reason: 'Previous content',
       content: findingContent(previous),
     },
+    update: {},
+    conflictOn: ['findingId', 'version'],
   });
   await change(previous);
-  const current = await tx.finding.findUniqueOrThrow({
-    where: { id },
-    include: revisionInclude,
-  });
-  await tx.findingRevision.create({
-    data: {
-      findingId: id,
-      version: current.version,
-      actorId,
-      reason,
-      content: findingContent(current),
-    },
+  const current = await findingsWithRevisionData(tx).where({ id }).firstOrThrow();
+  await tx.orm.public.FindingRevision.create({
+    findingId: id,
+    version: current.version,
+    actorId,
+    reason,
+    content: findingContent(current),
   });
   return current;
 }

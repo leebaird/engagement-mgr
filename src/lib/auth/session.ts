@@ -4,7 +4,8 @@ import { cookies } from 'next/headers';
 import type { NextRequest } from 'next/server';
 import { randomUUID } from 'node:crypto';
 import { getJwtSecretKey } from '@/lib/jwt-secret';
-import { prisma } from '@/lib/db';
+import { and } from '@prisma/orm-postgres/orm-client';
+import { db } from '@/lib/db';
 
 let encodedKey: Uint8Array | undefined;
 export const MAX_ACTIVE_SESSIONS_PER_USER = 10;
@@ -51,30 +52,30 @@ export async function decrypt(session: string | undefined = '') {
 export async function createSession(payload: Omit<SessionPayload, 'sessionId'>) {
   const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
   const sessionPayload = { ...payload, sessionId: randomUUID() };
-  await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sessions:${sessionPayload.userId}`}))`;
-    await tx.session.deleteMany({
-      where: { userId: sessionPayload.userId, expiresAt: { lte: new Date() } },
-    });
-    const activeSessions = await tx.session.findMany({
-      where: { userId: sessionPayload.userId },
-      select: { id: true },
-      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    });
+  await db.transaction(async (tx) => {
+    await tx.execute(
+      tx.raw.sql`SELECT pg_advisory_xact_lock(hashtext(${`sessions:${sessionPayload.userId}`}))`
+        .affectedCount()
+        .build()
+    );
+    const now = new Date();
+    await tx.orm.public.Session.where((session) =>
+      and(session.userId.eq(sessionPayload.userId), session.expiresAt.lte(now))
+    ).deleteAll();
+    const activeSessions = await tx.orm.public.Session.where({ userId: sessionPayload.userId })
+      .select('id')
+      .orderBy([(session) => session.createdAt.asc(), (session) => session.id.asc()])
+      .all();
     const retire = selectSessionIdsToRetire(
       activeSessions.map((session) => session.id)
     );
     if (retire.length) {
-      await tx.session.deleteMany({
-        where: { id: { in: retire } },
-      });
+      await tx.orm.public.Session.where((session) => session.id.in(retire)).deleteAll();
     }
-    await tx.session.create({
-      data: {
-        id: sessionPayload.sessionId,
-        userId: sessionPayload.userId,
-        expiresAt,
-      },
+    await tx.orm.public.Session.create({
+      id: sessionPayload.sessionId,
+      userId: sessionPayload.userId,
+      expiresAt,
     });
   });
   const session = await encrypt(sessionPayload);
@@ -111,14 +112,10 @@ async function loadSessionTokenFromDb(session: string | undefined): Promise<Sess
   )
     return null;
 
-  const activeSession = await prisma.session.findUnique({
-    where: { id: payload.sessionId },
-    select: {
-      userId: true,
-      expiresAt: true,
-      user: { select: { role: true, lastPasswordChange: true } },
-    },
-  });
+  const activeSession = await db.orm.public.Session.where({ id: payload.sessionId })
+    .select('userId', 'expiresAt')
+    .include('user', (user) => user.select('role', 'lastPasswordChange'))
+    .first();
 
   if (
     !activeSession ||
@@ -127,6 +124,7 @@ async function loadSessionTokenFromDb(session: string | undefined): Promise<Sess
   )
     return null;
   const user = activeSession.user;
+  if (!user) return null;
 
   // Reject tokens whose password-change claim does not match the DB (covers admin reset to epoch)
   const tokenPasswordChange = Date.parse(payload.lastPasswordChange);
@@ -165,9 +163,7 @@ export async function deleteSession() {
     typeof payload.sessionId === 'string' &&
     typeof payload.userId === 'string'
   ) {
-    await prisma.session.deleteMany({
-      where: { id: payload.sessionId, userId: payload.userId },
-    });
+    await db.orm.public.Session.where({ id: payload.sessionId, userId: payload.userId }).deleteAll();
   }
   cookieStore.delete('session');
 }

@@ -1,0 +1,902 @@
+#!/usr/bin/env -S node
+import type { Contract as End } from '../../snapshots/c85b2aae2c2275aa4bca032b3002aff768059b66e4620af0ba8631d38bca6a51/contract';
+import endContract from '../../snapshots/c85b2aae2c2275aa4bca032b3002aff768059b66e4620af0ba8631d38bca6a51/contract.json' with { type: 'json' };
+import {
+  Migration,
+  MigrationCLI,
+  col,
+  fn,
+  lit,
+  primaryKey,
+  sql,
+} from '@prisma/orm-postgres/migration';
+
+export default class M extends Migration<never, End> {
+  override readonly endContractJson = endContract;
+
+  override get operations() {
+    return [
+      this.createSchema({ schema: 'public' }),
+      this.createNativeEnumType({
+        schema: 'public',
+        typeName: 'EngagementStatus',
+        members: ['Prep', 'Recon', 'Testing', 'Reporting', 'Outbrief', 'Complete'],
+      }),
+      this.createNativeEnumType({
+        schema: 'public',
+        typeName: 'EngagementType',
+        members: [
+          'AI',
+          'Code_Review',
+          'Firewall',
+          'Multi',
+          'Pentest',
+          'Phishing',
+          'Physical',
+          'Purple_Team',
+          'Red_Team',
+          'USB_Drop',
+          'Vishing',
+          'Web_App',
+          'Wireless',
+        ],
+      }),
+      this.createNativeEnumType({
+        schema: 'public',
+        typeName: 'FindingReviewStatus',
+        members: ['Draft', 'Ready', 'ChangesRequested', 'Approved'],
+      }),
+      this.createNativeEnumType({
+        schema: 'public',
+        typeName: 'HighlightColor',
+        members: ['Pink', 'Blue', 'Teal', 'Green', 'Purple', 'Amber'],
+      }),
+      this.createNativeEnumType({
+        schema: 'public',
+        typeName: 'Location',
+        members: ['Internal', 'External'],
+      }),
+      this.createNativeEnumType({ schema: 'public', typeName: 'Role', members: ['Admin', 'User'] }),
+      this.createTable({
+        schema: 'public',
+        table: 'ApplicationSetting',
+        columns: [
+          col('highlightColor', '"HighlightColor"', {
+            notNull: true,
+            default: lit('Pink'),
+            codecRef: { codecId: 'pg/enum@1', typeParams: { typeName: 'HighlightColor' } },
+          }),
+          col('id', 'int4', { notNull: true, default: lit(1), codecRef: { codecId: 'pg/int4@1' } }),
+          col('updatedAt', 'timestamp(3)', {
+            notNull: true,
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+        ],
+        constraints: [primaryKey(['id'])],
+      }),
+      this.createTable({
+        schema: 'public',
+        table: 'Client',
+        columns: [
+          col('address', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('city', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('companyName', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('createdAt', 'timestamp(3)', {
+            notNull: true,
+            default: fn(sql`now()`),
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('id', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('notes', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('phoneNumber', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('state', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('updatedAt', 'timestamp(3)', {
+            notNull: true,
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('website', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('zip', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+        ],
+        constraints: [primaryKey(['id'])],
+      }),
+      this.createTable({
+        schema: 'public',
+        table: 'Contact',
+        columns: [
+          col('clientId', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('createdAt', 'timestamp(3)', {
+            notNull: true,
+            default: fn(sql`now()`),
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('email', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('id', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('name', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('notes', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('phoneNumber', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('team', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('title', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('updatedAt', 'timestamp(3)', {
+            notNull: true,
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+        ],
+        constraints: [primaryKey(['id'])],
+      }),
+      this.createTable({
+        schema: 'public',
+        table: 'Engagement',
+        columns: [
+          col('chargeCode', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('clientId', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('codeName', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('createdAt', 'timestamp(3)', {
+            notNull: true,
+            default: fn(sql`now()`),
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('endPrep', 'timestamp(3)', {
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('endRecon', 'timestamp(3)', {
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('endReporting', 'timestamp(3)', {
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('endTesting', 'timestamp(3)', {
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('exclusions', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('focus', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('id', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('location', '"Location"', {
+            codecRef: { codecId: 'pg/enum@1', typeParams: { typeName: 'Location' } },
+          }),
+          col('notes', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('objectives', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('outbrief', 'timestamp(3)', {
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('startPrep', 'timestamp(3)', {
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('startRecon', 'timestamp(3)', {
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('startReporting', 'timestamp(3)', {
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('startTesting', 'timestamp(3)', {
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('status', '"EngagementStatus"', {
+            codecRef: { codecId: 'pg/enum@1', typeParams: { typeName: 'EngagementStatus' } },
+          }),
+          col('targets', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('type', '"EngagementType"', {
+            codecRef: { codecId: 'pg/enum@1', typeParams: { typeName: 'EngagementType' } },
+          }),
+          col('updatedAt', 'timestamp(3)', {
+            notNull: true,
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+        ],
+        constraints: [primaryKey(['id'])],
+      }),
+      this.createTable({
+        schema: 'public',
+        table: 'EngagementFindingContext',
+        columns: [
+          col('affected_hosts', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('createdAt', 'timestamp(3)', {
+            notNull: true,
+            default: fn(sql`now()`),
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('engagementId', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('findingId', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('id', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('observation', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('updatedAt', 'timestamp(3)', {
+            notNull: true,
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+        ],
+        constraints: [primaryKey(['id'])],
+      }),
+      this.createTable({
+        schema: 'public',
+        table: 'EngagementReport',
+        columns: [
+          col('engagementId', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('executiveSummary', 'text', {
+            notNull: true,
+            default: lit(''),
+            codecRef: { codecId: 'pg/text@1' },
+          }),
+          col('findingIds', 'text[]', { codecRef: { codecId: 'pg/text@1', many: true } }),
+          col('title', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('updatedAt', 'timestamp(3)', {
+            notNull: true,
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('version', 'int4', {
+            notNull: true,
+            default: lit(1),
+            codecRef: { codecId: 'pg/int4@1' },
+          }),
+        ],
+        constraints: [primaryKey(['engagementId'])],
+      }),
+      this.createTable({
+        schema: 'public',
+        table: 'Finding',
+        columns: [
+          col('authorId', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('background', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('category', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('createdAt', 'timestamp(3)', {
+            notNull: true,
+            default: fn(sql`now()`),
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('engagementId', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('id', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('importFingerprint', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('remediation', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('reviewStatus', '"FindingReviewStatus"', {
+            notNull: true,
+            default: lit('Draft'),
+            codecRef: { codecId: 'pg/enum@1', typeParams: { typeName: 'FindingReviewStatus' } },
+          }),
+          col('reviewerId', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('severity', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('supportingLinks', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('templateId', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('title', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('updatedAt', 'timestamp(3)', {
+            notNull: true,
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('version', 'int4', {
+            notNull: true,
+            default: lit(1),
+            codecRef: { codecId: 'pg/int4@1' },
+          }),
+        ],
+        constraints: [primaryKey(['id'])],
+      }),
+      this.createTable({
+        schema: 'public',
+        table: 'FindingComment',
+        columns: [
+          col('actorId', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('body', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('createdAt', 'timestamp(3)', {
+            notNull: true,
+            default: fn(sql`now()`),
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('findingId', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('id', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('username', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+        ],
+        constraints: [primaryKey(['id'])],
+      }),
+      this.createTable({
+        schema: 'public',
+        table: 'FindingDraft',
+        columns: [
+          col('baseVersion', 'int4', { notNull: true, codecRef: { codecId: 'pg/int4@1' } }),
+          col('content', 'jsonb', { notNull: true, codecRef: { codecId: 'pg/jsonb@1' } }),
+          col('findingId', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('id', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('updatedAt', 'timestamp(3)', {
+            notNull: true,
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('userId', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('version', 'int4', {
+            notNull: true,
+            default: lit(1),
+            codecRef: { codecId: 'pg/int4@1' },
+          }),
+        ],
+        constraints: [primaryKey(['id'])],
+      }),
+      this.createTable({
+        schema: 'public',
+        table: 'FindingRevision',
+        columns: [
+          col('actorId', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('content', 'jsonb', { notNull: true, codecRef: { codecId: 'pg/jsonb@1' } }),
+          col('createdAt', 'timestamp(3)', {
+            notNull: true,
+            default: fn(sql`now()`),
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('findingId', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('id', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('reason', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('version', 'int4', { notNull: true, codecRef: { codecId: 'pg/int4@1' } }),
+        ],
+        constraints: [primaryKey(['id'])],
+      }),
+      this.createTable({
+        schema: 'public',
+        table: 'FindingTemplate',
+        columns: [
+          col('approved', 'bool', {
+            notNull: true,
+            default: lit(false),
+            codecRef: { codecId: 'pg/bool@1' },
+          }),
+          col('category', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('content', 'jsonb', { notNull: true, codecRef: { codecId: 'pg/jsonb@1' } }),
+          col('createdAt', 'timestamp(3)', {
+            notNull: true,
+            default: fn(sql`now()`),
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('id', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('severity', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('title', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('updatedAt', 'timestamp(3)', {
+            notNull: true,
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('version', 'int4', {
+            notNull: true,
+            default: lit(1),
+            codecRef: { codecId: 'pg/int4@1' },
+          }),
+        ],
+        constraints: [primaryKey(['id'])],
+      }),
+      this.createTable({
+        schema: 'public',
+        table: 'IssuedReport',
+        columns: [
+          col('createdAt', 'timestamp(3)', {
+            notNull: true,
+            default: fn(sql`now()`),
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('engagementId', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('id', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('issuedBy', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('pdf', 'bytea', { notNull: true, codecRef: { codecId: 'pg/bytea@1' } }),
+          col('sha256', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('snapshot', 'jsonb', { notNull: true, codecRef: { codecId: 'pg/jsonb@1' } }),
+          col('title', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('version', 'int4', { notNull: true, codecRef: { codecId: 'pg/int4@1' } }),
+        ],
+        constraints: [primaryKey(['id'])],
+      }),
+      this.createTable({
+        schema: 'public',
+        table: 'LoginRateLimit',
+        columns: [
+          col('count', 'int4', {
+            notNull: true,
+            default: lit(0),
+            codecRef: { codecId: 'pg/int4@1' },
+          }),
+          col('key', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('resetAt', 'timestamp(3)', {
+            notNull: true,
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+        ],
+        constraints: [primaryKey(['key'])],
+      }),
+      this.createTable({
+        schema: 'public',
+        table: 'Operator',
+        columns: [
+          col('createdAt', 'timestamp(3)', {
+            notNull: true,
+            default: fn(sql`now()`),
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('discord', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('email', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('github', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('id', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('name', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('notes', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('phoneNumber', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('title', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('updatedAt', 'timestamp(3)', {
+            notNull: true,
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+        ],
+        constraints: [primaryKey(['id'])],
+      }),
+      this.createTable({
+        schema: 'public',
+        table: 'Screenshot',
+        columns: [
+          col('createdAt', 'timestamp(3)', {
+            notNull: true,
+            default: fn(sql`now()`),
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('description', 'text', { codecRef: { codecId: 'pg/text@1' } }),
+          col('filePath', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('findingId', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('id', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('sortOrder', 'int4', {
+            notNull: true,
+            default: lit(0),
+            codecRef: { codecId: 'pg/int4@1' },
+          }),
+        ],
+        constraints: [primaryKey(['id'])],
+      }),
+      this.createTable({
+        schema: 'public',
+        table: 'Session',
+        columns: [
+          col('createdAt', 'timestamp(3)', {
+            notNull: true,
+            default: fn(sql`now()`),
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('expiresAt', 'timestamp(3)', {
+            notNull: true,
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('id', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('userId', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+        ],
+        constraints: [primaryKey(['id'])],
+      }),
+      this.createTable({
+        schema: 'public',
+        table: 'User',
+        columns: [
+          col('createdAt', 'timestamp(3)', {
+            notNull: true,
+            default: fn(sql`now()`),
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('id', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('lastLogin', 'timestamp(3)', {
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('lastPasswordChange', 'timestamp(3)', {
+            notNull: true,
+            default: fn(sql`now()`),
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('passwordHash', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('role', '"Role"', {
+            notNull: true,
+            default: lit('User'),
+            codecRef: { codecId: 'pg/enum@1', typeParams: { typeName: 'Role' } },
+          }),
+          col('updatedAt', 'timestamp(3)', {
+            notNull: true,
+            codecRef: { codecId: 'pg/timestamp-date@1', typeParams: { precision: 3 } },
+          }),
+          col('username', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+        ],
+        constraints: [primaryKey(['id'])],
+      }),
+      this.createTable({
+        schema: 'public',
+        table: '_EngagementContacts',
+        columns: [
+          col('A', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('B', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+        ],
+        constraints: [primaryKey(['A', 'B'], { name: '_EngagementContacts_AB_pkey' })],
+      }),
+      this.createTable({
+        schema: 'public',
+        table: '_EngagementToOperator',
+        columns: [
+          col('A', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('B', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+        ],
+        constraints: [primaryKey(['A', 'B'], { name: '_EngagementToOperator_AB_pkey' })],
+      }),
+      this.createTable({
+        schema: 'public',
+        table: '_TrustedAgents',
+        columns: [
+          col('A', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+          col('B', 'text', { notNull: true, codecRef: { codecId: 'pg/text@1' } }),
+        ],
+        constraints: [primaryKey(['A', 'B'], { name: '_TrustedAgents_AB_pkey' })],
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'Contact',
+        index: 'Contact_clientId_idx',
+        columns: ['clientId'],
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'Engagement',
+        index: 'Engagement_clientId_idx',
+        columns: ['clientId'],
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'Engagement',
+        index: 'Engagement_status_idx',
+        columns: ['status'],
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'EngagementFindingContext',
+        index: 'EngagementFindingContext_engagementId_findingId_key',
+        columns: ['engagementId', 'findingId'],
+        extras: { unique: true },
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'EngagementFindingContext',
+        index: 'EngagementFindingContext_engagementId_idx',
+        columns: ['engagementId'],
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'EngagementFindingContext',
+        index: 'EngagementFindingContext_findingId_key',
+        columns: ['findingId'],
+        extras: { unique: true },
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'Finding',
+        index: 'Finding_authorId_idx',
+        columns: ['authorId'],
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'Finding',
+        index: 'Finding_engagementId_idx',
+        columns: ['engagementId'],
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'Finding',
+        index: 'Finding_engagementId_importFingerprint_key',
+        columns: ['engagementId', 'importFingerprint'],
+        extras: { unique: true },
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'Finding',
+        index: 'Finding_reviewStatus_idx',
+        columns: ['reviewStatus'],
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'Finding',
+        index: 'Finding_reviewerId_idx',
+        columns: ['reviewerId'],
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'FindingComment',
+        index: 'FindingComment_findingId_createdAt_idx',
+        columns: ['findingId', 'createdAt'],
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'FindingDraft',
+        index: 'FindingDraft_findingId_userId_key',
+        columns: ['findingId', 'userId'],
+        extras: { unique: true },
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'FindingDraft',
+        index: 'FindingDraft_userId_idx',
+        columns: ['userId'],
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'FindingRevision',
+        index: 'FindingRevision_findingId_version_key',
+        columns: ['findingId', 'version'],
+        extras: { unique: true },
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'IssuedReport',
+        index: 'IssuedReport_engagementId_version_key',
+        columns: ['engagementId', 'version'],
+        extras: { unique: true },
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'Screenshot',
+        index: 'Screenshot_filePath_idx',
+        columns: ['filePath'],
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'Screenshot',
+        index: 'Screenshot_findingId_idx',
+        columns: ['findingId'],
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'Session',
+        index: 'Session_expiresAt_idx',
+        columns: ['expiresAt'],
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'Session',
+        index: 'Session_userId_idx',
+        columns: ['userId'],
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: 'User',
+        index: 'User_username_key',
+        columns: ['username'],
+        extras: { unique: true },
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: '_EngagementContacts',
+        index: '_EngagementContacts_B_index',
+        columns: ['B'],
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: '_EngagementToOperator',
+        index: '_EngagementToOperator_B_index',
+        columns: ['B'],
+      }),
+      this.createIndex({
+        schema: 'public',
+        table: '_TrustedAgents',
+        index: '_TrustedAgents_B_index',
+        columns: ['B'],
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: 'Contact',
+        foreignKey: {
+          name: 'Contact_clientId_fkey',
+          columns: ['clientId'],
+          references: { schema: 'public', table: 'Client', columns: ['id'] },
+          onDelete: 'restrict',
+          onUpdate: 'cascade',
+        },
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: 'Engagement',
+        foreignKey: {
+          name: 'Engagement_clientId_fkey',
+          columns: ['clientId'],
+          references: { schema: 'public', table: 'Client', columns: ['id'] },
+          onDelete: 'restrict',
+          onUpdate: 'cascade',
+        },
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: 'EngagementFindingContext',
+        foreignKey: {
+          name: 'EngagementFindingContext_engagementId_fkey',
+          columns: ['engagementId'],
+          references: { schema: 'public', table: 'Engagement', columns: ['id'] },
+          onDelete: 'cascade',
+          onUpdate: 'cascade',
+        },
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: 'EngagementFindingContext',
+        foreignKey: {
+          name: 'EngagementFindingContext_findingId_fkey',
+          columns: ['findingId'],
+          references: { schema: 'public', table: 'Finding', columns: ['id'] },
+          onDelete: 'cascade',
+          onUpdate: 'cascade',
+        },
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: 'EngagementReport',
+        foreignKey: {
+          name: 'EngagementReport_engagementId_fkey',
+          columns: ['engagementId'],
+          references: { schema: 'public', table: 'Engagement', columns: ['id'] },
+          onDelete: 'cascade',
+          onUpdate: 'cascade',
+        },
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: 'Finding',
+        foreignKey: {
+          name: 'Finding_authorId_fkey',
+          columns: ['authorId'],
+          references: { schema: 'public', table: 'User', columns: ['id'] },
+          onDelete: 'setNull',
+          onUpdate: 'cascade',
+        },
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: 'Finding',
+        foreignKey: {
+          name: 'Finding_engagementId_fkey',
+          columns: ['engagementId'],
+          references: { schema: 'public', table: 'Engagement', columns: ['id'] },
+          onDelete: 'setNull',
+          onUpdate: 'cascade',
+        },
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: 'Finding',
+        foreignKey: {
+          name: 'Finding_reviewerId_fkey',
+          columns: ['reviewerId'],
+          references: { schema: 'public', table: 'User', columns: ['id'] },
+          onDelete: 'setNull',
+          onUpdate: 'cascade',
+        },
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: 'FindingComment',
+        foreignKey: {
+          name: 'FindingComment_findingId_fkey',
+          columns: ['findingId'],
+          references: { schema: 'public', table: 'Finding', columns: ['id'] },
+          onDelete: 'cascade',
+          onUpdate: 'cascade',
+        },
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: 'FindingDraft',
+        foreignKey: {
+          name: 'FindingDraft_findingId_fkey',
+          columns: ['findingId'],
+          references: { schema: 'public', table: 'Finding', columns: ['id'] },
+          onDelete: 'cascade',
+          onUpdate: 'cascade',
+        },
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: 'FindingDraft',
+        foreignKey: {
+          name: 'FindingDraft_userId_fkey',
+          columns: ['userId'],
+          references: { schema: 'public', table: 'User', columns: ['id'] },
+          onDelete: 'cascade',
+          onUpdate: 'cascade',
+        },
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: 'FindingRevision',
+        foreignKey: {
+          name: 'FindingRevision_findingId_fkey',
+          columns: ['findingId'],
+          references: { schema: 'public', table: 'Finding', columns: ['id'] },
+          onDelete: 'cascade',
+          onUpdate: 'cascade',
+        },
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: 'IssuedReport',
+        foreignKey: {
+          name: 'IssuedReport_engagementId_fkey',
+          columns: ['engagementId'],
+          references: { schema: 'public', table: 'Engagement', columns: ['id'] },
+          onDelete: 'cascade',
+          onUpdate: 'cascade',
+        },
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: 'Screenshot',
+        foreignKey: {
+          name: 'Screenshot_findingId_fkey',
+          columns: ['findingId'],
+          references: { schema: 'public', table: 'Finding', columns: ['id'] },
+          onDelete: 'restrict',
+          onUpdate: 'cascade',
+        },
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: 'Session',
+        foreignKey: {
+          name: 'Session_userId_fkey',
+          columns: ['userId'],
+          references: { schema: 'public', table: 'User', columns: ['id'] },
+          onDelete: 'cascade',
+          onUpdate: 'cascade',
+        },
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: '_EngagementContacts',
+        foreignKey: {
+          name: '_EngagementContacts_B_fkey',
+          columns: ['B'],
+          references: { schema: 'public', table: 'Engagement', columns: ['id'] },
+          onDelete: 'cascade',
+          onUpdate: 'cascade',
+        },
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: '_EngagementContacts',
+        foreignKey: {
+          name: '_EngagementContacts_A_fkey',
+          columns: ['A'],
+          references: { schema: 'public', table: 'Contact', columns: ['id'] },
+          onDelete: 'cascade',
+          onUpdate: 'cascade',
+        },
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: '_EngagementToOperator',
+        foreignKey: {
+          name: '_EngagementToOperator_B_fkey',
+          columns: ['B'],
+          references: { schema: 'public', table: 'Operator', columns: ['id'] },
+          onDelete: 'cascade',
+          onUpdate: 'cascade',
+        },
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: '_EngagementToOperator',
+        foreignKey: {
+          name: '_EngagementToOperator_A_fkey',
+          columns: ['A'],
+          references: { schema: 'public', table: 'Engagement', columns: ['id'] },
+          onDelete: 'cascade',
+          onUpdate: 'cascade',
+        },
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: '_TrustedAgents',
+        foreignKey: {
+          name: '_TrustedAgents_B_fkey',
+          columns: ['B'],
+          references: { schema: 'public', table: 'Engagement', columns: ['id'] },
+          onDelete: 'cascade',
+          onUpdate: 'cascade',
+        },
+      }),
+      this.addForeignKey({
+        schema: 'public',
+        table: '_TrustedAgents',
+        foreignKey: {
+          name: '_TrustedAgents_A_fkey',
+          columns: ['A'],
+          references: { schema: 'public', table: 'Contact', columns: ['id'] },
+          onDelete: 'cascade',
+          onUpdate: 'cascade',
+        },
+      }),
+    ];
+  }
+}
+
+MigrationCLI.run(import.meta.url, M);

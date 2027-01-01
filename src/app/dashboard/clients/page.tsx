@@ -1,4 +1,5 @@
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
+import { orderByField } from '@prisma/orm-postgres/orm-client';
 import { requireDashboardSession } from '@/lib/require-auth';
 import Link from 'next/link';
 import { buildDetailHrefs, buildPathQuery, buildSortHrefs } from '@/lib/list-view-params';
@@ -27,12 +28,14 @@ export default async function ClientsPage({
   const sortCol = sort && validSortColumns.includes(sort) ? sort : 'company';
   const sortDir = dir === 'desc' ? 'desc' : 'asc';
 
-  const orderBy: { company?: 'asc' | 'desc'; website?: 'asc' | 'desc'; phone?: 'asc' | 'desc' } =
-    sortCol === 'phoneNumber' ? { phone: sortDir } : { [sortCol]: sortDir };
+  const orderBy = orderByField(
+    db.orm.public.Client,
+    sortCol === 'phoneNumber' ? 'phone' : sortCol,
+    sortDir,
+    ['company', 'website', 'phone']
+  );
 
-  const clients = await prisma.client.findMany({
-    orderBy,
-  });
+  const clients = await db.orm.public.Client.orderBy(orderBy).all();
 
   const sortHrefs = buildSortHrefs('/dashboard/clients', currentParams, sortCol, sortDir);
 

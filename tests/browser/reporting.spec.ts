@@ -20,80 +20,70 @@ let engagementId: string,
 
 test.describe.serial('authoring and reporting', () => {
   test.beforeAll(async () => {
-    author = (await db.user.create({
-      data: {
-        username: `author-${crypto.randomUUID()}`,
-        passwordHash: 'unused-test-only',
-        role: 'User',
-      },
+    author = (await db.orm.public.User.create({
+      username: `author-${crypto.randomUUID()}`,
+      passwordHash: 'unused-test-only',
+      role: 'User',
     })) as typeof author;
-    admin = (await db.user.create({
-      data: {
-        username: `reviewer-${crypto.randomUUID()}`,
-        passwordHash: await argon2.hash(loginPassword),
-        role: 'Admin',
-      },
+    admin = (await db.orm.public.User.create({
+      username: `reviewer-${crypto.randomUUID()}`,
+      passwordHash: await argon2.hash(loginPassword),
+      role: 'Admin',
     })) as typeof admin;
-    const client = await db.client.create({
-      data: { company: 'Browser test client' },
+    const client = await db.orm.public.Client.create({
+      company: 'Browser test client',
     });
     clientId = client.id;
-    const engagement = await db.engagement.create({
-      data: {
-        clientId,
-        codeName: `Browser fixture ${crypto.randomUUID()}`,
-        targets: 'example.test',
-        exclusions: 'Other systems',
-      },
+    const engagement = await db.orm.public.Engagement.create({
+      clientId,
+      codeName: `Browser fixture ${crypto.randomUUID()}`,
+      targets: 'example.test',
+      exclusions: 'Other systems',
     });
     engagementId = engagement.id;
-    const finding = await db.finding.create({
-      data: {
-        engagementId,
-        title: 'Browser finding',
-        severity: 'High',
-        background: 'Background',
-        remediation: 'Apply fix',
-        authorId: author.id,
-        reviewerId: admin.id,
-        engagementContext: {
-          create: {
-            engagementId,
-            observation: 'Reproduction steps',
-            affectedHosts: 'example.test',
-          },
-        },
-      },
+    const finding = await db.orm.public.Finding.create({
+      engagementId,
+      title: 'Browser finding',
+      severity: 'High',
+      background: 'Background',
+      remediation: 'Apply fix',
+      authorId: author.id,
+      reviewerId: admin.id,
+      engagementContext: (context) =>
+        context.create({
+          engagementId,
+          observation: 'Reproduction steps',
+          affectedHosts: 'example.test',
+        }),
     });
     findingId = finding.id;
   });
   test.afterAll(async () => {
     if (engagementId) {
-      const findings = await db.finding.findMany({
-        where: { engagementId },
-        select: { id: true },
-      });
-      const screenshots = await db.screenshot.findMany({
-        where: { findingId: { in: findings.map((f) => f.id) } },
-      });
-      await db.screenshot.deleteMany({
-        where: { id: { in: screenshots.map((s) => s.id) } },
-      });
-      await db.finding.deleteMany({ where: { engagementId } });
-      await db.engagement.deleteMany({ where: { id: engagementId } });
+      const findings = await db.orm.public.Finding.where({ engagementId })
+        .select('id')
+        .all();
+      const screenshots = await db.orm.public.Screenshot.where((s) =>
+        s.findingId.in(findings.map((f) => f.id))
+      ).all();
+      await db.orm.public.Screenshot.where((s) =>
+        s.id.in(screenshots.map((screenshot) => screenshot.id))
+      ).deleteAll();
+      await db.orm.public.Finding.where({ engagementId }).deleteAll();
+      await db.orm.public.Engagement.where({ id: engagementId }).deleteAll();
       for (const screenshot of screenshots)
         await unlink(join(browserTestUploadsPath, screenshot.filePath)).catch(
           () => {}
         );
     }
     if (templateId)
-      await db.findingTemplate.deleteMany({ where: { id: templateId } });
-    if (clientId) await db.client.deleteMany({ where: { id: clientId } });
+      await db.orm.public.FindingTemplate.where({ id: templateId }).deleteAll();
+    if (clientId) await db.orm.public.Client.where({ id: clientId }).deleteAll();
     if (author && admin)
-      await db.user.deleteMany({
-        where: { id: { in: [author.id, admin.id] } },
-      });
-    await db.$disconnect();
+      await db.orm.public.User.where((user) =>
+        user.id.in([author.id, admin.id])
+      ).deleteAll();
+    await db.close();
   });
   test('unauthenticated users cannot open confidential screens or PDFs', async ({
     page,
@@ -181,7 +171,7 @@ test.describe.serial('authoring and reporting', () => {
       'Stale overwrite attempt'
     );
     expect(
-      (await db.finding.findUniqueOrThrow({ where: { id: findingId } })).title
+      (await db.orm.public.Finding.where({ id: findingId }).firstOrThrow()).title
     ).toBe('Browser finding');
     await otherTab.close();
     // Generate a well-formed fixture with the same image decoder used in production.
@@ -215,7 +205,7 @@ test.describe.serial('authoring and reporting', () => {
     await expect
       .poll(
         async () =>
-          (await db.finding.findUniqueOrThrow({ where: { id: findingId } }))
+          (await db.orm.public.Finding.where({ id: findingId }).firstOrThrow())
             .background
       )
       .toBe('Writing continues during evidence upload');
@@ -235,7 +225,7 @@ test.describe.serial('authoring and reporting', () => {
     reviewFields.status = 'Approved';
     await context.request.post(writingUrl, { multipart: reviewFields });
     expect(
-      (await db.finding.findUniqueOrThrow({ where: { id: findingId } }))
+      (await db.orm.public.Finding.where({ id: findingId }).firstOrThrow())
         .reviewStatus
     ).toBe('Ready');
     await reviewer.getByRole('button', { name: 'Approve Revision' }).click();
@@ -265,44 +255,54 @@ test.describe.serial('authoring and reporting', () => {
     );
     fields.confirm = 'on';
     await context.request.post('/dashboard/reports', { multipart: fields });
-    expect(await db.issuedReport.count({ where: { engagementId } })).toBe(0);
+    expect((
+        await db.orm.public.IssuedReport.where({ engagementId }).aggregate(
+          (a) => ({ count: a.count() })
+        )
+      ).count).toBe(0);
     const crossOrigin = await reviewerContext.request.post(
       '/dashboard/reports',
       { multipart: fields, headers: { Origin: 'https://untrusted.example' } }
     );
     expect(crossOrigin.status()).toBeGreaterThanOrEqual(400);
-    expect(await db.issuedReport.count({ where: { engagementId } })).toBe(0);
+    expect((
+        await db.orm.public.IssuedReport.where({ engagementId }).aggregate(
+          (a) => ({ count: a.count() })
+        )
+      ).count).toBe(0);
     await reviewer.locator('input[name=confirm]').check();
     await reviewer.getByRole('button', { name: 'Issue Approved PDF' }).click();
     await expect(
       reviewer.getByText('The approved PDF has been issued')
     ).toBeVisible();
-    const issued = await db.issuedReport.findFirstOrThrow({
-      where: { engagementId },
-    });
+    const issued = await db.orm.public.IssuedReport.where({
+      engagementId,
+    }).firstOrThrow();
     const download = await reviewerContext.request.get(
       `/api/reports/${issued.id}`
     );
     expect(download.status()).toBe(200);
     expect(await download.body()).toEqual(Buffer.from(issued.pdf));
     await writeFile(testInfo.outputPath('issued.pdf'), await download.body());
-    await db.issuedReport.update({
-      where: { id: issued.id },
-      data: { sha256: '00'.repeat(32) },
+    await db.orm.public.IssuedReport.where({ id: issued.id }).updateFirst({
+      sha256: '00'.repeat(32),
     });
     expect(
       (await reviewerContext.request.get(`/api/reports/${issued.id}`)).status()
     ).toBe(409);
-    await db.issuedReport.update({
-      where: { id: issued.id },
-      data: { sha256: issued.sha256 },
+    await db.orm.public.IssuedReport.where({ id: issued.id }).updateFirst({
+      sha256: issued.sha256,
     });
-    await db.user.update({ where: { id: admin.id }, data: { role: 'User' } });
+    await db.orm.public.User.where({ id: admin.id }).updateFirst({ role: 'User' });
     await reviewerContext.request.post('/dashboard/reports', {
       multipart: fields,
     });
-    expect(await db.issuedReport.count({ where: { engagementId } })).toBe(1);
-    await db.user.update({ where: { id: admin.id }, data: { role: 'Admin' } });
+    expect((
+        await db.orm.public.IssuedReport.where({ engagementId }).aggregate(
+          (a) => ({ count: a.count() })
+        )
+      ).count).toBe(1);
+    await db.orm.public.User.where({ id: admin.id }).updateFirst({ role: 'Admin' });
     await page.goto(writingUrl);
     await page
       .locator('textarea[name=background]')
@@ -312,12 +312,12 @@ test.describe.serial('authoring and reporting', () => {
       .click();
     await expect(page).toHaveURL(/saved=\d+/);
     expect(
-      (await db.finding.findUniqueOrThrow({ where: { id: findingId } }))
+      (await db.orm.public.Finding.where({ id: findingId }).firstOrThrow())
         .reviewStatus
     ).toBe('Draft');
     expect(
       Buffer.from(
-        (await db.issuedReport.findUniqueOrThrow({ where: { id: issued.id } }))
+        (await db.orm.public.IssuedReport.where({ id: issued.id }).firstOrThrow())
           .pdf
       )
     ).toEqual(await download.body());
@@ -349,7 +349,7 @@ test.describe.serial('authoring and reporting', () => {
       page.getByRole('cell', { name: title, exact: true })
     ).toBeVisible();
     templateId = (
-      await db.findingTemplate.findFirstOrThrow({ where: { title } })
+      await db.orm.public.FindingTemplate.where({ title }).firstOrThrow()
     ).id;
     await page
       .getByRole('row', { name: title })
@@ -396,13 +396,13 @@ test.describe.serial('authoring and reporting', () => {
       );
     }
     expect(
-      await db.finding.count({
-        where: {
+      (
+        await db.orm.public.Finding.where({
           engagementId,
           title: 'Imported fixture',
           reviewStatus: 'Draft',
-        },
-      })
+        }).aggregate((a) => ({ count: a.count() }))
+      ).count
     ).toBe(1);
     await importContext.close();
   });

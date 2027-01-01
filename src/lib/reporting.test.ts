@@ -6,7 +6,7 @@ import { FindingMarkdown } from '@/components/FindingMarkdown';
 import { findingContentSchema, readinessIssues, mayReview } from './reporting';
 import { generateReportPdf } from './report-pdf';
 import { normalizeScreenshot } from './normalize-screenshot';
-import type { Prisma } from '@prisma/client';
+import type { Queryable } from './db';
 import {
   assertReportBlueprintUnchanged,
   loadReportEditorFindings,
@@ -31,17 +31,35 @@ describe('reporting security and content', () => {
     const fixtures = Array.from({ length: 501 }, (_, index) => ({
       id: String(index), title: `Finding ${String(index).padStart(3, '0')}`, engagementId,
     }));
-    const queries: Prisma.FindingFindManyArgs[] = [];
-    const tx = {
-      finding: {
-        findMany: async (args: Prisma.FindingFindManyArgs) => {
-          queries.push(args);
-          assert.equal(args.where?.engagementId, engagementId);
-          const ids = (args.where?.id as Prisma.StringFilter | undefined)?.in as string[] | undefined;
-          return fixtures.filter((f) => !ids || ids.includes(f.id)).slice(0, args.take!);
+    type FindingQuery = { where: Record<string, unknown>; limit?: number };
+    const queries: FindingQuery[] = [];
+    // Mirrors the immutable Finding query chain: include/orderBy are recorded as no-ops, equality and
+    // `finding.id.in(ids)` filters are merged into a Prisma 7 style `where` object for assertions.
+    const findingQuery = (query: FindingQuery) => {
+      const chain = {
+        include: () => chain,
+        orderBy: () => chain,
+        where: (filter: Record<string, unknown> | ((finding: unknown) => Record<string, unknown>)) =>
+          findingQuery({
+            ...query,
+            where: {
+              ...query.where,
+              ...(typeof filter === 'function'
+                ? filter({ id: { in: (ids: string[]) => ({ id: { in: ids } }) } })
+                : filter),
+            },
+          }),
+        limit: (limit: number) => findingQuery({ ...query, limit }),
+        all: async () => {
+          queries.push(query);
+          assert.equal(query.where.engagementId, engagementId);
+          const ids = (query.where.id as { in?: string[] } | undefined)?.in;
+          return fixtures.filter((f) => !ids || ids.includes(f.id)).slice(0, query.limit!);
         },
-      },
-    } as unknown as Prisma.TransactionClient;
+      };
+      return chain;
+    };
+    const tx = { orm: { public: { Finding: findingQuery({ where: {} }) } } } as unknown as Queryable;
     const selected = ['500', '0'];
     const editor = await loadReportEditorFindings(tx, engagementId, selected);
     assert.equal(editor.hasMore, true);

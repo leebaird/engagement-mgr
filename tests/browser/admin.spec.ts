@@ -1,5 +1,6 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import * as argon2 from 'argon2';
+import { escapeLikePattern } from '../../src/lib/like-pattern';
 import {
   actionFormFields,
   authenticate,
@@ -10,6 +11,7 @@ import {
 const db = createTestDatabase();
 // Every user this spec creates carries the run tag, so cleanup removes exactly these rows.
 const runTag = `adm-${crypto.randomUUID().slice(0, 8)}`;
+const runTagPrefix = `${escapeLikePattern(runTag)}%`;
 const adminPassword = 'Admin-browser-test-42!';
 const userPassword = 'User-browser-test-42!x';
 const newPassword = 'Rotated-browser-test-42!';
@@ -22,13 +24,11 @@ async function createUser(
   password: string,
   lastPasswordChange = new Date()
 ) {
-  return (await db.user.create({
-    data: {
-      username: `${runTag}-${name}`,
-      passwordHash: await argon2.hash(password),
-      role,
-      lastPasswordChange,
-    },
+  return (await db.orm.public.User.create({
+    username: `${runTag}-${name}`,
+    passwordHash: await argon2.hash(password),
+    role,
+    lastPasswordChange,
   })) as TestUser & { username: string };
 }
 
@@ -51,10 +51,11 @@ test.describe.serial('admin-only enforcement and account security', () => {
   });
 
   test.afterAll(async () => {
-    await db.user.deleteMany({ where: { username: { startsWith: runTag } } });
-    await db.engagement.deleteMany({ where: { codeName: { startsWith: runTag } } });
-    await db.client.deleteMany({ where: { company: { startsWith: runTag } } });
-    await db.$disconnect();
+    await db.orm.public.User.where((user) => user.username.like(runTagPrefix)).deleteAll();
+    await db.orm.public.Engagement.where((engagement) => engagement.codeName.like(runTagPrefix))
+      .deleteAll();
+    await db.orm.public.Client.where((client) => client.company.like(runTagPrefix)).deleteAll();
+    await db.close();
   });
 
   test('regular users cannot open admin pages or download backups', async ({ context }) => {
@@ -74,7 +75,7 @@ test.describe.serial('admin-only enforcement and account security', () => {
     const adminPage = await signedInPage(adminContext, admin);
     await authenticate(db, memberContext, member);
     const victim = await createUser('victim', 'User', userPassword);
-    const settingBefore = await db.applicationSetting.findFirst();
+    const settingBefore = await db.orm.public.ApplicationSetting.first();
 
     // 409 means Next.js refused the action ID before the action ran, which would make a
     // rejection below pass without exercising the action's own admin check.
@@ -93,7 +94,12 @@ test.describe.serial('admin-only enforcement and account security', () => {
       password: userPassword,
       role: 'User',
     });
-    expect(await db.user.count({ where: { username: `${runTag}-control` } })).toBe(1);
+    expect(
+      (
+        await db.orm.public.User.where({ username: `${runTag}-control` })
+          .aggregate((a) => ({ count: a.count() }))
+      ).count
+    ).toBe(1);
 
     // The Next.js dev server refuses this action ID for a non-admin request (409) before
     // createUser runs; other builds may run it and get rejected by requireAdminAuth instead.
@@ -107,7 +113,12 @@ test.describe.serial('admin-only enforcement and account security', () => {
       },
     });
     expect(escalation.status() === 409 || escalation.status() < 400).toBe(true);
-    expect(await db.user.count({ where: { username: `${runTag}-escalated` } })).toBe(0);
+    expect(
+      (
+        await db.orm.public.User.where({ username: `${runTag}-escalated` })
+          .aggregate((a) => ({ count: a.count() }))
+      ).count
+    ).toBe(0);
 
     const deletePath = `/dashboard/users?detail=${victim.id}&delete=1`;
     await replayAs(
@@ -115,7 +126,12 @@ test.describe.serial('admin-only enforcement and account security', () => {
       deletePath,
       await actionFormFields(adminPage, deletePath, '#delete-user-form')
     );
-    expect(await db.user.count({ where: { id: victim.id } })).toBe(1);
+    expect(
+      (
+        await db.orm.public.User.where({ id: victim.id })
+          .aggregate((a) => ({ count: a.count() }))
+      ).count
+    ).toBe(1);
 
     const editPath = `/dashboard/users?detail=${member.id}&edit=1`;
     await replayAs(memberContext, editPath, {
@@ -124,7 +140,7 @@ test.describe.serial('admin-only enforcement and account security', () => {
       role: 'Admin',
       password: '',
     });
-    expect((await db.user.findUniqueOrThrow({ where: { id: member.id } })).role).toBe('User');
+    expect((await db.orm.public.User.where({ id: member.id }).firstOrThrow()).role).toBe('User');
 
     const appearancePath = '/dashboard/users?tab=appearance';
     const currentColor = settingBefore?.highlightColor ?? 'Pink';
@@ -132,7 +148,7 @@ test.describe.serial('admin-only enforcement and account security', () => {
       ...(await actionFormFields(adminPage, appearancePath, 'form.appearance-settings-form')),
       highlightColor: currentColor === 'Blue' ? 'Green' : 'Blue',
     });
-    expect((await db.applicationSetting.findFirst())?.highlightColor).toBe(
+    expect((await db.orm.public.ApplicationSetting.first())?.highlightColor).toBe(
       settingBefore?.highlightColor
     );
 
@@ -143,8 +159,18 @@ test.describe.serial('admin-only enforcement and account security', () => {
       clientName: `${runTag} client`,
       clientId: '',
     });
-    expect(await db.engagement.count({ where: { codeName: { startsWith: runTag } } })).toBe(0);
-    expect(await db.client.count({ where: { company: { startsWith: runTag } } })).toBe(0);
+    expect(
+      (
+        await db.orm.public.Engagement.where((engagement) => engagement.codeName.like(runTagPrefix))
+          .aggregate((a) => ({ count: a.count() }))
+      ).count
+    ).toBe(0);
+    expect(
+      (
+        await db.orm.public.Client.where((client) => client.company.like(runTagPrefix))
+          .aggregate((a) => ({ count: a.count() }))
+      ).count
+    ).toBe(0);
 
     // A wiped database would also remove the fixture users checked below.
     const resetPath = '/dashboard/users?tab=database&db=reset';
@@ -153,7 +179,12 @@ test.describe.serial('admin-only enforcement and account security', () => {
       confirm: 'RESET',
       password: adminPassword,
     });
-    expect(await db.user.count({ where: { id: { in: [admin.id, member.id, victim.id] } } })).toBe(3);
+    expect(
+      (
+        await db.orm.public.User.where((user) => user.id.in([admin.id, member.id, victim.id]))
+          .aggregate((a) => ({ count: a.count() }))
+      ).count
+    ).toBe(3);
 
     await adminContext.close();
     await memberContext.close();
@@ -183,7 +214,7 @@ test.describe.serial('admin-only enforcement and account security', () => {
     await page.getByRole('button', { name: 'Set New Password' }).click();
     await expect(page).toHaveURL(/\/dashboard$/);
 
-    const stored = await db.user.findUniqueOrThrow({ where: { id: invited.id } });
+    const stored = await db.orm.public.User.where({ id: invited.id }).firstOrThrow();
     expect(await argon2.verify(stored.passwordHash, newPassword)).toBe(true);
     expect(stored.lastPasswordChange.getTime()).toBeGreaterThan(Date.now() - 60_000);
 
@@ -224,15 +255,15 @@ test.describe.serial('admin-only enforcement and account security', () => {
     await createForm.locator('select[name=role]').selectOption('User');
     await page.locator('button[form="create-user-form"]').click();
     await expect(page).not.toHaveURL(/create=1/);
-    const created = await db.user.findUniqueOrThrow({ where: { username: `${runTag}-created` } });
+    const created = await db.orm.public.User.where({ username: `${runTag}-created` }).firstOrThrow();
     expect(created.role).toBe('User');
     expect(created.lastPasswordChange.getTime()).toBe(0);
 
     // An admin password reset revokes the user's existing sessions.
-    const activeUser = (await db.user.update({
-      where: { id: created.id },
-      data: { lastPasswordChange: new Date() },
-    })) as TestUser;
+    const activeUser = await db.orm.public.User.where({ id: created.id }).updateFirst({
+      lastPasswordChange: new Date(),
+    });
+    if (!activeUser) throw new Error('The created user was not found.');
     const createdContext = await browser.newContext();
     const createdPage = await signedInPage(createdContext, activeUser);
     await createdPage.goto('/dashboard');
@@ -246,7 +277,14 @@ test.describe.serial('admin-only enforcement and account security', () => {
     await expect(resetField).toHaveValue(newPassword);
     await page.locator('button[form="edit-user-form"]').click();
     await expect(page.getByText('Edit User')).toHaveCount(0);
-    await expect.poll(() => db.session.count({ where: { userId: created.id } })).toBe(0);
+    await expect
+      .poll(async () =>
+        (
+          await db.orm.public.Session.where({ userId: created.id })
+            .aggregate((a) => ({ count: a.count() }))
+        ).count
+      )
+      .toBe(0);
     await createdPage.goto('/dashboard');
     await expect(createdPage).toHaveURL(/\/login$/);
     await createdContext.close();
@@ -256,9 +294,18 @@ test.describe.serial('admin-only enforcement and account security', () => {
       multipart: await actionFormFields(page, selfDeletePath, '#delete-user-form'),
     });
     expect(selfDelete.status()).toBeLessThan(400);
-    expect(await db.user.count({ where: { id: admin.id } })).toBe(1);
+    expect(
+      (
+        await db.orm.public.User.where({ id: admin.id })
+          .aggregate((a) => ({ count: a.count() }))
+      ).count
+    ).toBe(1);
 
-    const otherAdmins = await db.user.count({ where: { role: 'Admin', NOT: { id: admin.id } } });
+    const otherAdmins = (
+      await db.orm.public.User.where({ role: 'Admin' })
+        .where((user) => user.id.neq(admin.id))
+        .aggregate((a) => ({ count: a.count() }))
+    ).count;
     test.skip(otherAdmins > 0, 'Last-admin protection needs the run admin to be the only admin.');
     const editSelfPath = `/dashboard/users?detail=${admin.id}&edit=1`;
     const selfDemote = await context.request.post(editSelfPath, {
@@ -270,6 +317,6 @@ test.describe.serial('admin-only enforcement and account security', () => {
       },
     });
     expect(selfDemote.status()).toBeLessThan(400);
-    expect((await db.user.findUniqueOrThrow({ where: { id: admin.id } })).role).toBe('Admin');
+    expect((await db.orm.public.User.where({ id: admin.id }).firstOrThrow()).role).toBe('Admin');
   });
 });

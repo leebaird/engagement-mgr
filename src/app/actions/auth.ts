@@ -1,6 +1,6 @@
 'use server';
 
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import * as argon2 from 'argon2';
 import { createSession, deleteSession, getSession } from '@/lib/auth/session';
 import { redirect } from 'next/navigation';
@@ -45,10 +45,9 @@ export async function changePassword(_prevState: unknown, formData: FormData) {
   }
 
   try {
-    const user = await prisma.user.findUnique({
-      where: { id: session.userId },
-      select: { role: true },
-    });
+    const user = await db.orm.public.User.where({ id: session.userId })
+      .select('role')
+      .first();
 
     if (!user) {
       return { error: 'You must be logged in to change your password.' };
@@ -73,18 +72,14 @@ export async function changePassword(_prevState: unknown, formData: FormData) {
     const passwordHash = await argon2.hash(newPassword, ARGON2_OPTIONS);
     const passwordChangedAt = new Date();
 
-    await prisma.$transaction([
-      prisma.user.update({
-        where: { id: session.userId },
-        data: {
-          passwordHash,
-          lastPasswordChange: passwordChangedAt,
-        },
-      }),
-      prisma.session.deleteMany({
-        where: { userId: session.userId },
-      }),
-    ]);
+    await db.transaction(async (tx) => {
+      const updated = await tx.orm.public.User.where({ id: session.userId }).updateFirst({
+        passwordHash,
+        lastPasswordChange: passwordChangedAt,
+      });
+      if (!updated) throw new Error('User not found');
+      await tx.orm.public.Session.where({ userId: session.userId }).deleteAll();
+    });
 
     // Refresh the session with the new lastPasswordChange timestamp
     await createSession({

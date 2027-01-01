@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import { requireDashboardSession } from '@/lib/require-auth';
 import {
   findingContent,
@@ -9,7 +9,7 @@ import {
   readinessIssues,
   contentFields,
 } from '@/lib/reporting';
-import { revisionInclude } from '@/lib/finding-workflow';
+import { findingsWithRevisionData } from '@/lib/finding-workflow';
 import {
   addFindingComment,
   assignReviewer,
@@ -39,36 +39,37 @@ export default async function WritingPage({
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
   const query = await searchParams;
-  const finding = await prisma.finding.findUnique({
-    where: { id },
-    include: {
-      ...revisionInclude,
-      author: { select: { username: true } },
-      reviewer: { select: { username: true } },
-      comments: { orderBy: { createdAt: 'desc' }, take: 100 },
-      revisions: {
-        select: { id: true, version: true, reason: true, createdAt: true },
-        orderBy: { version: 'desc' },
-        take: 100,
-      },
-    },
-  });
+  const finding = await findingsWithRevisionData(db)
+    .where({ id })
+    .include('author', (author) => author.select('username'))
+    .include('reviewer', (reviewer) => reviewer.select('username'))
+    .include('comments', (comments) =>
+      comments.orderBy((c) => c.createdAt.desc()).limit(100)
+    )
+    .include('revisions', (revisions) =>
+      revisions
+        .select('id', 'version', 'reason', 'createdAt')
+        .orderBy((r) => r.version.desc())
+        .limit(100)
+    )
+    .first();
   if (!finding) notFound();
-  const draft = await prisma.findingDraft.findUnique({
-    where: { findingId_userId: { findingId: id, userId: actor.userId } },
-  });
+  const draft = await db.orm.public.FindingDraft.where({
+    findingId: id,
+    userId: actor.userId,
+  }).first();
   const reviewers =
     actor.role === 'Admin'
-      ? await prisma.user.findMany({
-          select: { id: true, username: true },
-          orderBy: { username: 'asc' },
-        })
+      ? await db.orm.public.User.select('id', 'username')
+          .orderBy((u) => u.username.asc())
+          .all()
       : [];
   const revision =
     query.revision && z.uuid().safeParse(query.revision).success
-      ? await prisma.findingRevision.findFirst({
-          where: { id: query.revision, findingId: id },
-        })
+      ? await db.orm.public.FindingRevision.where({
+          id: query.revision,
+          findingId: id,
+        }).first()
       : null;
   const recovery =
     query.recover === '1' && draft

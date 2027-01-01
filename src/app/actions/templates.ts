@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import { requireAuth, isAuthError } from '@/lib/require-auth';
 import {
   contentFields,
@@ -38,13 +38,15 @@ export async function saveTemplate(form: FormData): Promise<void> {
     if (form.get('id')) {
       id = z.uuid().parse(form.get('id'));
       const version = versionSchema.parse(form.get('version'));
-      const result = await prisma.findingTemplate.updateMany({
-        where: { id, version },
-        data: { ...data, version: { increment: 1 } },
-      });
-      if (result.count !== 1) throw new Error('Conflict');
+      const count = await db.orm.public.FindingTemplate.where({ id, version }).updateAndCount(
+        (template, { fns }) => ({
+          ...data,
+          version: fns.raw`${template.version} + 1`.returns('pg/int4@1'),
+        })
+      );
+      if (count !== 1) throw new Error('Conflict');
     } else {
-      await prisma.findingTemplate.create({ data });
+      await db.orm.public.FindingTemplate.create(data);
     }
   } catch {
     redirect('/dashboard/templates?error=save');
@@ -64,10 +66,11 @@ export async function useTemplate(form: FormData): Promise<void> {
   try {
     const templateId = z.uuid().parse(form.get('templateId'));
     const engagementId = z.uuid().parse(form.get('engagementId'));
-    const finding = await prisma.$transaction(async (tx) => {
-      const template = await tx.findingTemplate.findFirstOrThrow({
-        where: { id: templateId, approved: true },
-      });
+    const finding = await db.transaction(async (tx) => {
+      const template = await tx.orm.public.FindingTemplate.where({
+        id: templateId,
+        approved: true,
+      }).firstOrThrow();
       await assertFindingCreationCapacity(tx, engagementId, 1);
       const {
         observation: _observation,
@@ -75,15 +78,13 @@ export async function useTemplate(form: FormData): Promise<void> {
         supportingLinks,
         ...content
       } = findingContentSchema.parse(template.content);
-      return tx.finding.create({
-        data: {
-          ...content,
-          supportingData: supportingLinks,
-          engagementId,
-          authorId: actor.userId,
-          templateId,
-          engagementContext: { create: { engagementId } },
-        },
+      return tx.orm.public.Finding.create({
+        ...content,
+        supportingData: supportingLinks,
+        engagementId,
+        authorId: actor.userId,
+        templateId,
+        engagementContext: (c) => c.create({ engagementId }),
       });
     });
     id = finding.id;

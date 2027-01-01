@@ -1,4 +1,5 @@
-import { prisma } from '@/lib/db';
+import { param } from '@prisma/orm-postgres/runtime';
+import { db, type Queryable } from '@/lib/db';
 
 const WINDOW_MS = 15 * 60 * 1000;
 
@@ -9,7 +10,9 @@ export const LOGIN_RATE_LIMITS = {
   confirmation: { maxAttempts: 5, windowMs: WINDOW_MS },
 } as const;
 
-type RateLimitClient = Pick<typeof prisma, '$queryRawUnsafe'>;
+type RateLimitClient = Pick<Queryable, 'query' | 'raw'>;
+
+const timestamp = (value: Date) => param(value, { codecId: 'pg/timestamp-date@1' });
 
 type RateLimitOptions = {
   maxAttempts: number;
@@ -38,7 +41,7 @@ export function passwordConfirmationRateLimitKey(userId: string): string {
 export async function consumeLoginRateLimitAttempt(
   clientIp: string,
   username: string,
-  client: RateLimitClient = prisma
+  client: RateLimitClient = db
 ): Promise<RateLimitResult> {
   const sourceKey = sourceLoginRateLimitKey(clientIp, username);
   const sourceLimit = await consumeRateLimitAttempt(
@@ -58,15 +61,13 @@ export async function consumeLoginRateLimitAttempt(
     client
   );
   if (!accountLimit.allowed) {
-    await client.$queryRawUnsafe(
-      `
+    await client.query(
+      client.raw.sql`
         UPDATE "LoginRateLimit"
         SET "count" = GREATEST("count" - 1, 0)
-        WHERE "key" = $1 AND "resetAt" = $2
+        WHERE "key" = ${sourceKey} AND "resetAt" = ${timestamp(sourceLimit.resetAt)}
         RETURNING "key"
-      `,
-      sourceKey,
-      sourceLimit.resetAt
+      `.returnsRow({ key: 'pg/text@1' }).build()
     );
   }
 
@@ -76,49 +77,44 @@ export async function consumeLoginRateLimitAttempt(
 export async function releaseLoginRateLimitAttempt(
   clientIp: string,
   username: string,
-  client: RateLimitClient = prisma
+  client: RateLimitClient = db
 ): Promise<void> {
-  await client.$queryRawUnsafe(
-    `
+  await client.query(
+    client.raw.sql`
       UPDATE "LoginRateLimit"
       SET "count" = GREATEST("count" - 1, 0)
-      WHERE "key" IN ($1, $2)
+      WHERE "key" IN (${sourceLoginRateLimitKey(clientIp, username)}, ${accountLoginRateLimitKey(username)})
       RETURNING "key"
-    `,
-    sourceLoginRateLimitKey(clientIp, username),
-    accountLoginRateLimitKey(username)
+    `.returnsRow({ key: 'pg/text@1' }).build()
   );
 }
 
 export async function consumeRateLimitAttempt(
   key: string,
   options: RateLimitOptions,
-  client: RateLimitClient = prisma
+  client: RateLimitClient = db
 ): Promise<RateLimitReservationResult> {
   const now = new Date();
   const nextResetAt = new Date(now.getTime() + options.windowMs);
-  const rows = await client.$queryRawUnsafe<Array<{ count: number; resetAt: Date }>>(
-    `
+  const rows = await client.query(
+    client.raw.sql`
       WITH expired AS (
         DELETE FROM "LoginRateLimit"
-        WHERE "resetAt" <= $3 AND "key" <> $1
+        WHERE "resetAt" <= ${timestamp(now)} AND "key" <> ${key}
       )
       INSERT INTO "LoginRateLimit" ("key", "count", "resetAt")
-      VALUES ($1, 1, $2)
+      VALUES (${key}, 1, ${timestamp(nextResetAt)})
       ON CONFLICT ("key") DO UPDATE SET
         "count" = CASE
-          WHEN "LoginRateLimit"."resetAt" <= $3 THEN 1
+          WHEN "LoginRateLimit"."resetAt" <= ${timestamp(now)} THEN 1
           ELSE "LoginRateLimit"."count" + 1
         END,
         "resetAt" = CASE
-          WHEN "LoginRateLimit"."resetAt" <= $3 THEN $2
+          WHEN "LoginRateLimit"."resetAt" <= ${timestamp(now)} THEN ${timestamp(nextResetAt)}
           ELSE "LoginRateLimit"."resetAt"
         END
       RETURNING "count", "resetAt"
-    `,
-    key,
-    nextResetAt,
-    now
+    `.returnsRow({ count: 'pg/int4@1', resetAt: 'pg/timestamp-date@1' }).build()
   );
   const reservation = rows[0];
   if (!reservation) {
@@ -140,5 +136,5 @@ export async function consumeRateLimitAttempt(
 }
 
 export async function clearRateLimit(key: string): Promise<void> {
-  await prisma.loginRateLimit.delete({ where: { key } }).catch(() => {});
+  await db.orm.public.LoginRateLimit.where({ key }).deleteFirst().catch(() => {});
 }

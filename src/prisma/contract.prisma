@@ -1,0 +1,356 @@
+// use prisma-8
+
+capabilities {
+  +postgres18
+  +postgresDriver
+}
+
+namespace public {
+  model ApplicationSetting {
+    id             Int                          @id @default(1)
+    highlightColor pg.enum(HighlightColor)      @default("Pink")
+    updatedAt      DateTime(storage: timestamp) @onCreate(now()) @onUpdate(now())
+  }
+
+  model Client {
+    id          String                       @id @onCreate(uuid())
+    company     String                       @map("companyName")
+    address     String?
+    city        String?
+    state       String?
+    zip         String?
+    phone       String?                      @map("phoneNumber")
+    website     String?
+    notes       String?
+    createdAt   DateTime(storage: timestamp) @default(now()) @onCreate(now())
+    updatedAt   DateTime(storage: timestamp) @onCreate(now()) @onUpdate(now())
+    contacts    Contact[]
+    engagements Engagement[]
+  }
+
+  model Contact {
+    id                  String                       @id @onCreate(uuid())
+    clientId            String
+    name                String
+    title               String?
+    team                String?
+    email               String?
+    phone               String?                      @map("phoneNumber")
+    notes               String?
+    createdAt           DateTime(storage: timestamp) @default(now()) @onCreate(now())
+    updatedAt           DateTime(storage: timestamp) @onCreate(now()) @onUpdate(now())
+    client              Client                       @relation(fields: [clientId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+    assignedEngagements Engagement[]                 @relation(name: "EngagementContacts_contact")
+    trustedEngagements  Engagement[]                 @relation(name: "TrustedAgents_contact")
+
+    @@index([clientId], map: "Contact_clientId_idx")
+  }
+
+  model Engagement {
+    id              String                        @id @onCreate(uuid())
+    codeName        String
+    clientId        String
+    chargeCode      String?
+    status          pg.enum(EngagementStatus)?
+    focus           String?
+    type            pg.enum(EngagementType)?
+    location        pg.enum(Location)?
+    objectives      String?
+    targets         String?
+    exclusions      String?
+    notes           String?
+    startPrep       DateTime(storage: timestamp)?
+    endPrep         DateTime(storage: timestamp)?
+    startRecon      DateTime(storage: timestamp)?
+    endRecon        DateTime(storage: timestamp)?
+    startTesting    DateTime(storage: timestamp)?
+    endTesting      DateTime(storage: timestamp)?
+    startReporting  DateTime(storage: timestamp)?
+    endReporting    DateTime(storage: timestamp)?
+    outbrief        DateTime(storage: timestamp)?
+    createdAt       DateTime(storage: timestamp)  @default(now()) @onCreate(now())
+    updatedAt       DateTime(storage: timestamp)  @onCreate(now()) @onUpdate(now())
+    findingContexts EngagementFindingContext[]
+    findings        Finding[]
+    issuedReports   IssuedReport[]
+    operators       Operator[]
+    report          EngagementReport?
+    client          Client                        @relation(fields: [clientId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+    contacts        Contact[]                     @relation(name: "EngagementContacts_engagement")
+    trustedAgents   Contact[]                     @relation(name: "TrustedAgents_engagement")
+
+    @@index([clientId], map: "Engagement_clientId_idx")
+    @@index([status], map: "Engagement_status_idx")
+  }
+
+  model EngagementContacts {
+    A          String
+    B          String
+    contact    Contact    @relation(name: "EngagementContacts_contact", fields: [A], references: [id], onDelete: Cascade, onUpdate: Cascade, index: "_EngagementContacts_AB_pkey")
+    engagement Engagement @relation(name: "EngagementContacts_engagement", fields: [B], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+    @@id([A, B], map: "_EngagementContacts_AB_pkey")
+    @@index([B], map: "_EngagementContacts_B_index")
+    @@map("_EngagementContacts")
+  }
+
+  model User {
+    id                 String                        @id @onCreate(uuid())
+    username           String
+    passwordHash       String
+    role               pg.enum(Role)                 @default("User")
+    lastPasswordChange DateTime(storage: timestamp)  @default(now()) @onCreate(now())
+    createdAt          DateTime(storage: timestamp)  @default(now()) @onCreate(now())
+    updatedAt          DateTime(storage: timestamp)  @onCreate(now()) @onUpdate(now())
+    lastLogin          DateTime(storage: timestamp)?
+    findingDrafts      FindingDraft[]
+    sessions           Session[]
+    assignedReviews    Finding[]                     @relation(name: "Finding_reviewer")
+    authoredFindings   Finding[]                     @relation(name: "Finding_author")
+
+    @@index([username], map: "User_username_key", unique: true)
+  }
+
+  model Finding {
+    id                String                       @id @onCreate(uuid())
+    engagementId      String?
+    title             String
+    category          String?
+    severity          String
+    background        String?
+    remediation       String?
+    supportingData    String?                      @map("supportingLinks")
+    createdAt         DateTime(storage: timestamp) @default(now()) @onCreate(now())
+    updatedAt         DateTime(storage: timestamp) @onCreate(now()) @onUpdate(now())
+    version           Int                          @default(1)
+    reviewStatus      pg.enum(FindingReviewStatus) @default("Draft")
+    authorId          String?
+    reviewerId        String?
+    templateId        String?
+    importFingerprint String?
+    comments          FindingComment[]
+    drafts            FindingDraft[]
+    engagementContext EngagementFindingContext?
+    revisions         FindingRevision[]
+    screenshots       Screenshot[]
+    engagement        Engagement?                  @relation(fields: [engagementId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+    author            User?                        @relation(name: "Finding_author", fields: [authorId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+    reviewer          User?                        @relation(name: "Finding_reviewer", fields: [reviewerId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+    @@index([engagementId, importFingerprint], map: "Finding_engagementId_importFingerprint_key", unique: true)
+    @@index([engagementId], map: "Finding_engagementId_idx")
+    @@index([reviewStatus], map: "Finding_reviewStatus_idx")
+    @@index([authorId], map: "Finding_authorId_idx")
+    @@index([reviewerId], map: "Finding_reviewerId_idx")
+  }
+
+  model EngagementFindingContext {
+    id            String                       @id @onCreate(uuid())
+    engagementId  String
+    findingId     String
+    observation   String?
+    affectedHosts String?                      @map("affected_hosts")
+    createdAt     DateTime(storage: timestamp) @default(now()) @onCreate(now())
+    updatedAt     DateTime(storage: timestamp) @onCreate(now()) @onUpdate(now())
+    engagement    Engagement                   @relation(fields: [engagementId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+    finding       Finding                      @relation(fields: [findingId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+    @@index([engagementId, findingId], map: "EngagementFindingContext_engagementId_findingId_key", unique: true)
+    @@index([findingId], map: "EngagementFindingContext_findingId_key", unique: true)
+    @@index([engagementId], map: "EngagementFindingContext_engagementId_idx")
+  }
+
+  model EngagementReport {
+    engagementId     String                       @id
+    title            String
+    executiveSummary String                       @default("")
+    findingIds       String?[]?
+    version          Int                          @default(1)
+    updatedAt        DateTime(storage: timestamp) @onCreate(now()) @onUpdate(now())
+    engagement       Engagement                   @relation(fields: [engagementId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  }
+
+  model Operator {
+    id          String                       @id @onCreate(uuid())
+    name        String
+    title       String?
+    email       String?
+    phoneNumber String?
+    discord     String?
+    github      String?
+    notes       String?
+    createdAt   DateTime(storage: timestamp) @default(now()) @onCreate(now())
+    updatedAt   DateTime(storage: timestamp) @onCreate(now()) @onUpdate(now())
+    engagements Engagement[]
+  }
+
+  model EngagementToOperator {
+    A          String
+    B          String
+    engagement Engagement @relation(fields: [A], references: [id], onDelete: Cascade, onUpdate: Cascade, index: "_EngagementToOperator_AB_pkey")
+    operator   Operator   @relation(fields: [B], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+    @@id([A, B], map: "_EngagementToOperator_AB_pkey")
+    @@index([B], map: "_EngagementToOperator_B_index")
+    @@map("_EngagementToOperator")
+  }
+
+  model FindingComment {
+    id        String                       @id @onCreate(uuid())
+    findingId String
+    actorId   String
+    username  String
+    body      String
+    createdAt DateTime(storage: timestamp) @default(now()) @onCreate(now())
+    finding   Finding                      @relation(fields: [findingId], references: [id], onDelete: Cascade, onUpdate: Cascade, index: "FindingComment_findingId_createdAt_idx")
+
+    @@index([findingId, createdAt], map: "FindingComment_findingId_createdAt_idx")
+  }
+
+  model FindingDraft {
+    id          String                       @id @onCreate(uuid())
+    findingId   String
+    userId      String
+    baseVersion Int
+    version     Int                          @default(1)
+    content     Json(storage: jsonb)
+    updatedAt   DateTime(storage: timestamp) @onCreate(now()) @onUpdate(now())
+    finding     Finding                      @relation(fields: [findingId], references: [id], onDelete: Cascade, onUpdate: Cascade, index: "FindingDraft_findingId_userId_key")
+    user        User                         @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+    @@index([findingId, userId], map: "FindingDraft_findingId_userId_key", unique: true)
+    @@index([userId], map: "FindingDraft_userId_idx")
+  }
+
+  model FindingRevision {
+    id        String                       @id @onCreate(uuid())
+    findingId String
+    version   Int
+    content   Json(storage: jsonb)
+    actorId   String
+    reason    String
+    createdAt DateTime(storage: timestamp) @default(now()) @onCreate(now())
+    finding   Finding                      @relation(fields: [findingId], references: [id], onDelete: Cascade, onUpdate: Cascade, index: "FindingRevision_findingId_version_key")
+
+    @@index([findingId, version], map: "FindingRevision_findingId_version_key", unique: true)
+  }
+
+  model FindingTemplate {
+    id        String                       @id @onCreate(uuid())
+    title     String
+    category  String
+    severity  String
+    content   Json(storage: jsonb)
+    approved  Boolean                      @default(false)
+    version   Int                          @default(1)
+    createdAt DateTime(storage: timestamp) @default(now()) @onCreate(now())
+    updatedAt DateTime(storage: timestamp) @onCreate(now()) @onUpdate(now())
+  }
+
+  model IssuedReport {
+    id           String                       @id @onCreate(uuid())
+    engagementId String
+    version      Int
+    title        String
+    issuedBy     String
+    snapshot     Json(storage: jsonb)
+    pdf          Bytes
+    sha256       String
+    createdAt    DateTime(storage: timestamp) @default(now()) @onCreate(now())
+    engagement   Engagement                   @relation(fields: [engagementId], references: [id], onDelete: Cascade, onUpdate: Cascade, index: "IssuedReport_engagementId_version_key")
+
+    @@index([engagementId, version], map: "IssuedReport_engagementId_version_key", unique: true)
+  }
+
+  model LoginRateLimit {
+    key     String                       @id
+    count   Int                          @default(0)
+    resetAt DateTime(storage: timestamp)
+  }
+
+  model Screenshot {
+    id          String                       @id @onCreate(uuid())
+    findingId   String
+    filePath    String
+    description String?
+    createdAt   DateTime(storage: timestamp) @default(now()) @onCreate(now())
+    sortOrder   Int                          @default(0)
+    finding     Finding                      @relation(fields: [findingId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+    @@index([findingId], map: "Screenshot_findingId_idx")
+    @@index([filePath], map: "Screenshot_filePath_idx")
+  }
+
+  model Session {
+    id        String                       @id @onCreate(uuid())
+    userId    String
+    expiresAt DateTime(storage: timestamp)
+    createdAt DateTime(storage: timestamp) @default(now()) @onCreate(now())
+    user      User                         @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+    @@index([userId], map: "Session_userId_idx")
+    @@index([expiresAt], map: "Session_expiresAt_idx")
+  }
+
+  model TrustedAgents {
+    A          String
+    B          String
+    contact    Contact    @relation(name: "TrustedAgents_contact", fields: [A], references: [id], onDelete: Cascade, onUpdate: Cascade, index: "_TrustedAgents_AB_pkey")
+    engagement Engagement @relation(name: "TrustedAgents_engagement", fields: [B], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+    @@id([A, B], map: "_TrustedAgents_AB_pkey")
+    @@index([B], map: "_TrustedAgents_B_index")
+    @@map("_TrustedAgents")
+  }
+
+  native_enum Role {
+    Admin = "Admin"
+    User = "User"
+  }
+
+  native_enum HighlightColor {
+    Pink = "Pink"
+    Blue = "Blue"
+    Teal = "Teal"
+    Green = "Green"
+    Purple = "Purple"
+    Amber = "Amber"
+  }
+
+  native_enum EngagementStatus {
+    Prep = "Prep"
+    Recon = "Recon"
+    Testing = "Testing"
+    Reporting = "Reporting"
+    Outbrief = "Outbrief"
+    Complete = "Complete"
+  }
+
+  native_enum EngagementType {
+    AI = "AI"
+    Code_Review = "Code_Review"
+    Firewall = "Firewall"
+    Multi = "Multi"
+    Pentest = "Pentest"
+    Phishing = "Phishing"
+    Physical = "Physical"
+    Purple_Team = "Purple_Team"
+    Red_Team = "Red_Team"
+    USB_Drop = "USB_Drop"
+    Vishing = "Vishing"
+    Web_App = "Web_App"
+    Wireless = "Wireless"
+  }
+
+  native_enum Location {
+    Internal = "Internal"
+    External = "External"
+  }
+
+  native_enum FindingReviewStatus {
+    Draft = "Draft"
+    Ready = "Ready"
+    ChangesRequested = "ChangesRequested"
+    Approved = "Approved"
+  }
+}

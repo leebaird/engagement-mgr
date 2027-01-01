@@ -1,6 +1,6 @@
 import { lstat, readdir, rename, unlink } from 'fs/promises';
 import { basename, dirname, join } from 'path';
-import { pool, prisma } from '@/lib/db';
+import { db, pool } from '@/lib/db';
 import { ensureUploadsDirectory } from '@/lib/uploads-path';
 
 export const MAX_SCREENSHOT_STORAGE_BYTES = 512 * 1024 * 1024;
@@ -252,7 +252,7 @@ export async function reconcileScreenshotFiles(
 }
 
 export async function reconcileScreenshotStorage(uploadsDirectory: string): Promise<Set<string>> {
-  const screenshots = await prisma.screenshot.findMany({ select: { filePath: true } });
+  const screenshots = await db.orm.public.Screenshot.select('filePath').all();
   const referencedFiles = new Set(screenshots.map((screenshot) => screenshot.filePath));
   await reconcileScreenshotFiles(uploadsDirectory, referencedFiles);
   reconciliationRequired = false;

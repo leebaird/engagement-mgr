@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { requireAuth, isAuthError } from '@/lib/require-auth';
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import { withUploadsMaintenanceLock } from '@/lib/screenshot-storage';
 import {
   collectEngagementReport,
@@ -47,7 +47,7 @@ export async function GET(
           headers: { ...headers, 'Retry-After': '60' },
         });
       pdf = await withReportRenderCapacity(actor.userId, async () => {
-        const blueprint = await prisma.$transaction(
+        const blueprint = await db.transaction(
           (tx) => collectEngagementReport(tx, id.data, false),
           { isolationLevel: 'RepeatableRead', timeout: 15000 }
         );
@@ -57,10 +57,9 @@ export async function GET(
         return (await finishEngagementReport(blueprint, rawEvidence, false)).pdf;
       });
     } else {
-      const report = await prisma.issuedReport.findUnique({
-        where: { id: id.data },
-        select: { pdf: true, sha256: true },
-      });
+      const report = await db.orm.public.IssuedReport.where({ id: id.data })
+        .select('pdf', 'sha256')
+        .first();
       if (!report) return new Response('Not found', { status: 404, headers });
       const actual = createHash('sha256').update(report.pdf).digest();
       const expected = Buffer.from(report.sha256, 'hex');

@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import { buildPathQuery } from '@/lib/list-view-params';
 import {
   APPLICATION_SETTING_ID,
@@ -36,8 +36,7 @@ export async function updateHighlightColor(formData: FormData): Promise<void> {
   }
 
   try {
-    await prisma.applicationSetting.upsert({
-      where: { id: APPLICATION_SETTING_ID },
+    await db.orm.public.ApplicationSetting.upsert({
       create: { id: APPLICATION_SETTING_ID, highlightColor },
       update: { highlightColor },
     });

@@ -37,7 +37,15 @@ function lanIPv4Addresses(): string[] {
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   devIndicators: false,
-  serverExternalPackages: ['pdfkit', 'sharp'],
+  // Prisma 8 checks its own classes with instanceof (e.g. raw-SQL params), so it must load as one Node copy, not bundled.
+  serverExternalPackages: [
+    'pdfkit',
+    'sharp',
+    '@prisma/orm-postgres',
+    '@prisma/orm-family-sql',
+    '@prisma/orm-framework',
+    '@prisma/orm-target-postgres',
+  ],
   outputFileTracingIncludes: { '/api/reports/*': ['./assets/fonts/**/*'], '/dashboard/reports': ['./assets/fonts/**/*'] },
   // Dev-only: this machine's LAN IPs plus optional ALLOWED_DEV_ORIGINS (hostnames).
   allowedDevOrigins: [...new Set([...lanIPv4Addresses(), ...allowedDevOriginsFromEnv()])],

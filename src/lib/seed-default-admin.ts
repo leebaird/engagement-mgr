@@ -1,4 +1,4 @@
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import * as argon2 from 'argon2';
 import { ARGON2_OPTIONS, validatePasswordComplexity } from '@/lib/auth/password';
 import { randomBytes } from 'crypto';
@@ -39,9 +39,7 @@ export async function seedDefaultAdminUser(password = generateTemporaryAdminPass
   password: string;
 }> {
   const admin = await prepareDefaultAdminUser(password);
-  await prisma.user.create({
-    data: admin.data,
-  });
+  await db.orm.public.User.create(admin.data);
 
   return admin.credentials;
 }

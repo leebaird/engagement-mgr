@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import type { Transaction } from '@/lib/db';
 import { WorkflowError } from '@/lib/reporting';
 
 export const MAX_TOTAL_FINDINGS = 10_000;
@@ -28,15 +28,23 @@ export function assertFindingCapacityCounts(options: {
 }
 
 export async function assertFindingCreationCapacity(
-  tx: Prisma.TransactionClient,
+  tx: Transaction,
   engagementId: string | null | undefined,
   newFindings: number
 ): Promise<void> {
   if (newFindings < 1) return;
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${FINDING_CAPACITY_LOCK_ID}::integer)`;
-  const totalFindings = await tx.finding.count();
+  await tx.execute(
+    tx.raw.sql`SELECT pg_advisory_xact_lock(${FINDING_CAPACITY_LOCK_ID}::integer)`.affectedCount().build()
+  );
+  const { totalFindings } = await tx.orm.public.Finding.aggregate((finding) => ({
+    totalFindings: finding.count(),
+  }));
   const engagementFindings = engagementId
-    ? await tx.finding.count({ where: { engagementId } })
+    ? (
+        await tx.orm.public.Finding.where({ engagementId }).aggregate((finding) => ({
+          count: finding.count(),
+        }))
+      ).count
     : 0;
   assertFindingCapacityCounts({
     totalFindings,

@@ -5,6 +5,7 @@ const DB_ERRORS: Record<string, string> = {
   password: 'Incorrect password.',
   file: 'Invalid or missing backup file.',
   large: 'This backup exceeds the 8 MB browser limit. Stop the application and run npm run db:restore -- /absolute/path/to/em-backup.zip on the server.',
+  legacy: 'This backup was created by an older version of Engagement Manager and cannot be restored. Create a new backup with this version.',
   unauthorized: 'Unauthorized.',
   generic: 'Restore failed. Use a valid .zip file created by Engagement Manager Backup.',
 };

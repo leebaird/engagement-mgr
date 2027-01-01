@@ -1,4 +1,4 @@
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import { verifyPasswordHash } from '@/lib/auth/password';
 import {
   clearRateLimit,
@@ -11,10 +11,7 @@ export async function verifyUserPassword(
   userId: string,
   password: string
 ): Promise<'verified' | 'invalid' | 'busy'> {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { passwordHash: true },
-  });
+  const user = await db.orm.public.User.where({ id: userId }).select('passwordHash').first();
 
   if (!user) {
     return 'invalid';

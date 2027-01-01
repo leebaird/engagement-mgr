@@ -3,7 +3,7 @@ import { access, chmod, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { pool, prisma } from './db';
+import { db, pool } from './db';
 
 import {
   assertScreenshotQuota,
@@ -32,9 +32,10 @@ describe('screenshot storage quotas', () => {
       attempts++;
       throw failure;
     });
-    const findMany = prisma.screenshot.findMany;
-    prisma.screenshot.findMany = (async () => []) as unknown as typeof findMany;
-    t.after(() => { prisma.screenshot.findMany = findMany; });
+    const screenshots = db.orm.public.Screenshot;
+    const select = screenshots.select;
+    screenshots.select = (() => ({ all: async () => [] })) as unknown as typeof select;
+    t.after(() => { screenshots.select = select; });
 
     await Promise.all([
       assert.rejects(ensureReconciledScreenshotStorage(), (error) => error === failure),

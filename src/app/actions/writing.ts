@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import { requireAuth, isAuthError } from '@/lib/require-auth';
 import { changeFinding } from '@/lib/finding-workflow';
 import {
@@ -32,7 +32,7 @@ export async function saveWriting(
     const content = findingContentSchema.parse(
       Object.fromEntries(contentFields.map((key) => [key, form.get(key) ?? '']))
     );
-    await prisma.$transaction(async (tx) => {
+    await db.transaction(async (tx) => {
       await changeFinding(
         tx,
         id,
@@ -42,17 +42,13 @@ export async function saveWriting(
         async (finding) => {
           const { observation, affectedHosts, supportingLinks, ...fields } =
             content;
-          await tx.finding.update({
-            where: { id },
-            data: {
-              ...fields,
-              supportingData: supportingLinks,
-              authorId: actor.userId,
-            },
+          await tx.orm.public.Finding.where({ id }).updateFirst({
+            ...fields,
+            supportingData: supportingLinks,
+            authorId: actor.userId,
           });
           if (finding.engagementId)
-            await tx.engagementFindingContext.upsert({
-              where: { findingId: id },
+            await tx.orm.public.EngagementFindingContext.upsert({
               create: {
                 findingId: id,
                 engagementId: finding.engagementId,
@@ -60,20 +56,19 @@ export async function saveWriting(
                 affectedHosts,
               },
               update: { observation, affectedHosts },
+              conflictOn: ['findingId'],
             });
         }
       );
-      await tx.findingDraft.deleteMany({
-        where: {
-          findingId: id,
-          userId: actor.userId,
-          version: z.coerce
-            .number()
-            .int()
-            .min(0)
-            .parse(form.get('draftVersion')),
-        },
-      });
+      await tx.orm.public.FindingDraft.where({
+        findingId: id,
+        userId: actor.userId,
+        version: z.coerce
+          .number()
+          .int()
+          .min(0)
+          .parse(form.get('draftVersion')),
+      }).deleteAll();
     });
   } catch (e) {
     return {
@@ -112,36 +107,35 @@ export async function saveDraft(
     const content = findingContentSchema.parse(
       Object.fromEntries(contentFields.map((key) => [key, form.get(key) ?? '']))
     );
-    const draft = await prisma.$transaction(async (tx) => {
-      const finding = await tx.finding.findUnique({
-        where: { id },
-        select: { version: true },
-      });
+    const draft = await db.transaction(async (tx) => {
+      const finding = await tx.orm.public.Finding.where({ id })
+        .select('version')
+        .first();
       if (!finding) throw new WorkflowError('Finding no longer exists.');
       if (!draftVersion.data)
-        return tx.findingDraft.create({
-          data: {
-            findingId: id,
-            userId: actor.userId,
-            baseVersion: version,
-            content,
-          },
-        });
-      const result = await tx.findingDraft.updateMany({
-        where: {
+        return tx.orm.public.FindingDraft.create({
           findingId: id,
           userId: actor.userId,
-          version: draftVersion.data,
-        },
-        data: { content, baseVersion: version, version: { increment: 1 } },
-      });
-      if (result.count !== 1)
+          baseVersion: version,
+          content,
+        });
+      const result = await tx.orm.public.FindingDraft.where({
+        findingId: id,
+        userId: actor.userId,
+        version: draftVersion.data,
+      }).updateAndCount((draft, { fns }) => ({
+        content,
+        baseVersion: version,
+        version: fns.raw`${draft.version} + 1`.returns('pg/int4@1'),
+      }));
+      if (result !== 1)
         throw new WorkflowError(
           'Your draft changed in another tab. Reload before saving.'
         );
-      return tx.findingDraft.findUniqueOrThrow({
-        where: { findingId_userId: { findingId: id, userId: actor.userId } },
-      });
+      return tx.orm.public.FindingDraft.where({
+        findingId: id,
+        userId: actor.userId,
+      }).firstOrThrow();
     });
     return { savedAt: draft.updatedAt.toISOString(), version: draft.version };
   } catch (e) {
@@ -162,10 +156,12 @@ export async function discardDraft(form: FormData): Promise<void> {
   if (!parsed.success) redirect('/dashboard/findings');
   try {
     const version = versionSchema.parse(form.get('draftVersion'));
-    const deleted = await prisma.findingDraft.deleteMany({
-      where: { findingId: parsed.data, userId: actor.userId, version },
-    });
-    if (deleted.count !== 1) throw new WorkflowError('Draft changed.');
+    const deleted = await db.orm.public.FindingDraft.where({
+      findingId: parsed.data,
+      userId: actor.userId,
+      version,
+    }).deleteAndCount();
+    if (deleted !== 1) throw new WorkflowError('Draft changed.');
   } catch {
     redirect(
       `/dashboard/findings/${parsed.data}/write?message=${encodeURIComponent('Draft could not be discarded. Reload and check for changes in another tab.')}`
@@ -185,7 +181,7 @@ export async function reviewFinding(form: FormData): Promise<void> {
     const status = z
       .enum(['Ready', 'ChangesRequested', 'Approved'])
       .parse(form.get('status'));
-    await prisma.$transaction(async (tx) => {
+    await db.transaction(async (tx) => {
       await changeFinding(
         tx,
         id,
@@ -216,9 +212,8 @@ export async function reviewFinding(form: FormData): Promise<void> {
             throw new WorkflowError(
               'Only an independent assigned reviewer or administrator can review a ready finding.'
             );
-          await tx.finding.update({
-            where: { id },
-            data: { reviewStatus: status },
+          await tx.orm.public.Finding.where({ id }).updateFirst({
+            reviewStatus: status,
           });
         }
       );
@@ -247,7 +242,7 @@ export async function assignReviewer(form: FormData): Promise<void> {
   const { id, version } = parsed.data;
   try {
     const reviewerId = z.uuid().parse(form.get('reviewerId'));
-    await prisma.$transaction(async (tx) => {
+    await db.transaction(async (tx) => {
       await changeFinding(
         tx,
         id,
@@ -257,15 +252,12 @@ export async function assignReviewer(form: FormData): Promise<void> {
         async (finding) => {
           if (reviewerId === finding.authorId)
             throw new WorkflowError('Choose someone other than the author.');
-          await tx.finding.update({
-            where: { id },
-            data: {
-              reviewerId,
-              reviewStatus:
-                finding.reviewStatus === 'Approved'
-                  ? 'Ready'
-                  : finding.reviewStatus,
-            },
+          await tx.orm.public.Finding.where({ id }).updateFirst({
+            reviewerId,
+            reviewStatus:
+              finding.reviewStatus === 'Approved'
+                ? 'Ready'
+                : finding.reviewStatus,
           });
         }
       );
@@ -286,24 +278,29 @@ export async function addFindingComment(form: FormData): Promise<void> {
   if (!parsed.success) redirect('/dashboard/reviews');
   const { id, body } = parsed.data;
   try {
-    await prisma.$transaction(async (tx) => {
-      await tx.finding.update({
-        where: { id },
-        data: { updatedAt: new Date() },
-      });
-      if ((await tx.findingComment.count({ where: { findingId: id } })) >= 500)
+    await db.transaction(async (tx) => {
+      if (
+        !(await tx.orm.public.Finding.where({ id })
+          .select('id')
+          .updateFirst({ updatedAt: new Date() }))
+      )
+        throw new Error('Finding not found');
+      if (
+        (
+          await tx.orm.public.FindingComment.where({ findingId: id }).aggregate(
+            (comment) => ({ count: comment.count() })
+          )
+        ).count >= 500
+      )
         throw new WorkflowError('Comment limit reached.');
-      const user = await tx.user.findUniqueOrThrow({
-        where: { id: actor.userId },
-        select: { username: true },
-      });
-      await tx.findingComment.create({
-        data: {
-          findingId: id,
-          actorId: actor.userId,
-          username: user.username,
-          body,
-        },
+      const user = await tx.orm.public.User.where({ id: actor.userId })
+        .select('username')
+        .firstOrThrow();
+      await tx.orm.public.FindingComment.create({
+        findingId: id,
+        actorId: actor.userId,
+        username: user.username,
+        body,
       });
     });
   } catch {
@@ -322,10 +319,11 @@ export async function restoreFindingRevision(form: FormData): Promise<void> {
   if (!parsed.success) redirect('/dashboard/findings');
   const { id, version, revisionId } = parsed.data;
   try {
-    await prisma.$transaction(async (tx) => {
-      const revision = await tx.findingRevision.findFirstOrThrow({
-        where: { id: revisionId, findingId: id },
-      });
+    await db.transaction(async (tx) => {
+      const revision = await tx.orm.public.FindingRevision.where({
+        id: revisionId,
+        findingId: id,
+      }).firstOrThrow();
       const content = findingContentSchema.parse(revision.content);
       await changeFinding(
         tx,
@@ -336,17 +334,13 @@ export async function restoreFindingRevision(form: FormData): Promise<void> {
         async (finding) => {
           const { observation, affectedHosts, supportingLinks, ...fields } =
             content;
-          await tx.finding.update({
-            where: { id },
-            data: {
-              ...fields,
-              supportingData: supportingLinks,
-              authorId: actor.userId,
-            },
+          await tx.orm.public.Finding.where({ id }).updateFirst({
+            ...fields,
+            supportingData: supportingLinks,
+            authorId: actor.userId,
           });
           if (finding.engagementId)
-            await tx.engagementFindingContext.upsert({
-              where: { findingId: id },
+            await tx.orm.public.EngagementFindingContext.upsert({
               create: {
                 findingId: id,
                 engagementId: finding.engagementId,
@@ -354,6 +348,7 @@ export async function restoreFindingRevision(form: FormData): Promise<void> {
                 affectedHosts,
               },
               update: { observation, affectedHosts },
+              conflictOn: ['findingId'],
             });
         }
       );

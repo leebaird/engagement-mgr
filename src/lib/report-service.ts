@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import type { Prisma } from '@prisma/client';
+import type { Queryable } from '@/lib/db';
 import {
   findingContent,
   readinessIssues,
@@ -9,31 +9,35 @@ import {
 } from '@/lib/reporting';
 import { generateReportPdf, type ReportData } from '@/lib/report-pdf';
 import { resolveUploadFilePath } from '@/lib/uploads-path';
-import { revisionInclude } from '@/lib/finding-workflow';
+import { findingsWithRevisionData } from '@/lib/finding-workflow';
 import { normalizeScreenshot } from '@/lib/normalize-screenshot';
 import { MAX_FINDINGS_PER_ENGAGEMENT } from '@/lib/finding-capacity';
 
+/** The finding ids a saved report selects. The column is a nullable Postgres array; the app never writes nulls into it. */
+export function reportFindingIds(findingIds: readonly (string | null)[] | null): string[] {
+  return (findingIds ?? []).filter((id): id is string => typeof id === 'string');
+}
+
 export async function loadReportEditorFindings(
-  tx: Prisma.TransactionClient,
+  tx: Queryable,
   engagementId: string,
   selectedIds: readonly string[]
 ) {
-  const firstPage = await tx.finding.findMany({
-    where: { engagementId },
-    include: revisionInclude,
-    orderBy: [{ title: 'asc' }, { id: 'asc' }],
-    take: MAX_FINDINGS_PER_ENGAGEMENT + 1,
-  });
+  const firstPage = await findingsWithRevisionData(tx)
+    .where({ engagementId })
+    .orderBy([(finding) => finding.title.asc(), (finding) => finding.id.asc()])
+    .limit(MAX_FINDINGS_PER_ENGAGEMENT + 1)
+    .all();
   const findings = firstPage.slice(0, MAX_FINDINGS_PER_ENGAGEMENT);
   const visibleIds = new Set(findings.map((finding) => finding.id));
   const missingIds = selectedIds.filter((id) => !visibleIds.has(id));
   if (missingIds.length) {
-    findings.push(...await tx.finding.findMany({
-      where: { engagementId, id: { in: missingIds } },
-      include: revisionInclude,
-      orderBy: [{ title: 'asc' }, { id: 'asc' }],
-      take: 100,
-    }));
+    findings.push(...await findingsWithRevisionData(tx)
+      .where({ engagementId })
+      .where((finding) => finding.id.in(missingIds))
+      .orderBy([(finding) => finding.title.asc(), (finding) => finding.id.asc()])
+      .limit(100)
+      .all());
   }
   const availableIds = new Set(findings.map((finding) => finding.id));
   return {
@@ -68,34 +72,37 @@ export function assertReportBlueprintUnchanged(
 }
 
 export async function collectEngagementReport(
-  tx: Prisma.TransactionClient,
+  tx: Queryable,
   engagementId: string,
   final: boolean
 ): Promise<ReportBlueprint> {
-  const engagement = await tx.engagement.findUniqueOrThrow({
-    where: { id: engagementId },
-    include: { client: { select: { company: true } }, report: true },
-  });
+  const engagement = await tx.orm.public.Engagement.where({ id: engagementId })
+    .include('client', (client) => client.select('company'))
+    .include('report')
+    .firstOrThrow();
   const report = engagement.report;
+  const findingIds = reportFindingIds(report?.findingIds ?? null);
   if (
     !report ||
-    !report.findingIds.length ||
-    report.findingIds.length > 100 ||
-    new Set(report.findingIds).size !== report.findingIds.length
+    !findingIds.length ||
+    findingIds.length !== (report.findingIds ?? []).length ||
+    findingIds.length > 100 ||
+    new Set(findingIds).size !== findingIds.length
   )
     throw new WorkflowError(
       'Save a report containing between 1 and 100 distinct findings.'
     );
   if (final && !report.executiveSummary.trim())
     throw new WorkflowError('Add an executive summary before issuing.');
-  const findings = await tx.finding.findMany({
-    where: { id: { in: report.findingIds }, engagementId },
-    include: revisionInclude,
-  });
-  if (findings.length !== report.findingIds.length)
+  const findings = await findingsWithRevisionData(tx)
+    .where({ engagementId })
+    .where((finding) => finding.id.in(findingIds))
+    .all();
+  if (findings.length !== findingIds.length)
     throw new WorkflowError(
       'A selected finding was removed or moved. Update the report selection.'
     );
+  if (!engagement.client) throw new WorkflowError('The engagement has no client.');
   const data: ReportData = {
     title: report.title,
     executiveSummary: report.executiveSummary,
@@ -110,7 +117,7 @@ export async function collectEngagementReport(
   };
   const evidence: ReportEvidenceFile[] = [];
   let evidenceCount = 0;
-  for (const id of report.findingIds) {
+  for (const id of findingIds) {
     const finding = findings.find((f) => f.id === id)!;
     const content = findingContent(finding);
     if (
@@ -218,7 +225,7 @@ export async function finishEngagementReport(
 }
 
 export async function renderEngagementReport(
-  tx: Prisma.TransactionClient,
+  tx: Queryable,
   engagementId: string,
   final: boolean
 ) {

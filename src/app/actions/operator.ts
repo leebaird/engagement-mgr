@@ -1,5 +1,5 @@
 'use server';
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { isAdminError, requireAdminAuth } from '@/lib/require-admin';
@@ -29,9 +29,7 @@ export async function createOperator(_prevState: unknown, formData: FormData) {
   const { name, title, email, phoneNumber, discord, github, notes } = parsed.data;
 
   try {
-    await prisma.operator.create({
-      data: { name, title, email, phoneNumber, discord, github, notes },
-    });
+    await db.orm.public.Operator.create({ name, title, email, phoneNumber, discord, github, notes });
   } catch {
     return { error: 'Failed to create operator.' };
   }
@@ -66,10 +64,10 @@ export async function updateOperator(id: string, _prevState: unknown, formData: 
   const { name, title, email, phoneNumber, discord, github, notes } = parsed.data;
 
   try {
-    await prisma.operator.update({
-      where: { id: idParsed.data },
-      data: { name, title, email, phoneNumber, discord, github, notes },
+    const updated = await db.orm.public.Operator.where({ id: idParsed.data }).updateFirst({
+      name, title, email, phoneNumber, discord, github, notes,
     });
+    if (!updated) throw new Error('Operator not found');
     revalidatePath('/dashboard/operators');
     return { success: 'Operator updated successfully.' };
   } catch (e) {
@@ -101,7 +99,8 @@ export async function deleteOperator(id: string) {
   }
 
   try {
-    await prisma.operator.delete({ where: { id: idParsed.data } });
+    const deleted = await db.orm.public.Operator.where({ id: idParsed.data }).deleteFirst();
+    if (!deleted) throw new Error('Operator not found');
     revalidatePath('/dashboard/operators');
     return { success: true };
   } catch {

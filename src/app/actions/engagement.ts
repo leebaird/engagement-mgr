@@ -1,5 +1,6 @@
 'use server';
-import { prisma } from '@/lib/db';
+import { db } from '@/lib/db';
+import { escapeLikePattern } from '@/lib/like-pattern';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { isAdminError, requireAdminAuth } from '@/lib/require-admin';
@@ -16,11 +17,9 @@ import { finishDetailDelete, finishDetailUpdate, finishScheduleUpdate, updateErr
 async function resolveClientId(clientId: string, clientName: string): Promise<string | null> {
   const trimmedName = clientName.trim();
   if (trimmedName) {
-    let client = await prisma.client.findFirst({
-      where: { company: { equals: trimmedName, mode: 'insensitive' } },
-    });
+    let client = await db.orm.public.Client.where((c) => c.company.ilike(escapeLikePattern(trimmedName))).first();
     if (!client) {
-      client = await prisma.client.create({ data: { company: trimmedName } });
+      client = await db.orm.public.Client.create({ company: trimmedName });
     }
     return client.id;
   }
@@ -100,29 +99,27 @@ export async function createEngagement(_prevState: unknown, formData: FormData) 
     const clientId = (await resolveClientId(parsedClientId, clientName)) ?? '';
     if (!clientId) return { error: 'A Client is required to create an engagement.' };
 
-    await prisma.engagement.create({
-      data: {
-        codeName,
-        clientId,
-        type,
-        location,
-        focus,
-        status,
-        objectives,
-        targets,
-        exclusions,
-        notes: notes || null,
-        chargeCode: chargeCode || null,
-        operators: {
-          connect: operatorIds.ids.map((id) => ({ id })),
-        },
-        contacts: {
-          connect: contactIds.ids.map((id) => ({ id })),
-        },
-        trustedAgents: {
-          connect: trustedAgentIds.ids.map((id) => ({ id })),
-        },
-      },
+    await db.orm.public.Engagement.create({
+      codeName,
+      clientId,
+      type,
+      location,
+      focus,
+      status,
+      objectives,
+      targets,
+      exclusions,
+      notes: notes || null,
+      chargeCode: chargeCode || null,
+      ...(operatorIds.ids.length
+        ? { operators: (r) => r.connect(operatorIds.ids.map((id) => ({ id }))) }
+        : {}),
+      ...(contactIds.ids.length
+        ? { contacts: (r) => r.connect(contactIds.ids.map((id) => ({ id }))) }
+        : {}),
+      ...(trustedAgentIds.ids.length
+        ? { trustedAgents: (r) => r.connect(trustedAgentIds.ids.map((id) => ({ id }))) }
+        : {}),
     });
   } catch (e) {
     console.error(e);
@@ -188,17 +185,19 @@ export async function updateEngagement(id: string, _prevState: unknown, formData
   try {
     let clientId = (await resolveClientId(parsedClientId, clientName)) ?? '';
     if (!clientId) {
-      const existing = await prisma.engagement.findUnique({
-        where: { id: idParsed.data },
-        select: { clientId: true },
-      });
+      const existing = await db.orm.public.Engagement.where({ id: idParsed.data })
+        .select('clientId')
+        .first();
       clientId = existing?.clientId ?? '';
     }
     if (!clientId) return { error: 'A Client is required to update an engagement.' };
 
-    await prisma.engagement.update({
-      where: { id: idParsed.data },
-      data: {
+    await db.transaction(async (tx) => {
+      // Replace the many-to-many links: clear the junction rows, then connect the new lists.
+      await tx.orm.public.EngagementToOperator.where({ A: idParsed.data }).deleteAll();
+      await tx.orm.public.EngagementContacts.where({ B: idParsed.data }).deleteAll();
+      await tx.orm.public.TrustedAgents.where({ B: idParsed.data }).deleteAll();
+      const updated = await tx.orm.public.Engagement.where({ id: idParsed.data }).updateFirst({
         codeName,
         clientId,
         chargeCode: chargeCode || null,
@@ -210,16 +209,17 @@ export async function updateEngagement(id: string, _prevState: unknown, formData
         targets,
         exclusions,
         notes: notes || null,
-        operators: {
-          set: operatorIds.ids.map((relationId) => ({ id: relationId })),
-        },
-        contacts: {
-          set: contactIds.ids.map((relationId) => ({ id: relationId })),
-        },
-        trustedAgents: {
-          set: trustedAgentIds.ids.map((relationId) => ({ id: relationId })),
-        },
-      },
+        ...(operatorIds.ids.length
+          ? { operators: (r) => r.connect(operatorIds.ids.map((relationId) => ({ id: relationId }))) }
+          : {}),
+        ...(contactIds.ids.length
+          ? { contacts: (r) => r.connect(contactIds.ids.map((relationId) => ({ id: relationId }))) }
+          : {}),
+        ...(trustedAgentIds.ids.length
+          ? { trustedAgents: (r) => r.connect(trustedAgentIds.ids.map((relationId) => ({ id: relationId }))) }
+          : {}),
+      });
+      if (!updated) throw new Error('Engagement not found');
     });
     revalidatePath('/dashboard/engagements');
     return { success: 'Engagement updated successfully.' };
@@ -255,10 +255,8 @@ export async function updateEngagementSchedule(id: string, formData: FormData) {
   }
 
   try {
-    await prisma.engagement.update({
-      where: { id: idParsed.data },
-      data: parsed.data,
-    });
+    const updated = await db.orm.public.Engagement.where({ id: idParsed.data }).updateFirst(parsed.data);
+    if (!updated) throw new Error('Engagement not found');
     revalidatePath('/dashboard/engagements');
     revalidatePath('/dashboard');
     return { success: true };
@@ -297,7 +295,8 @@ export async function deleteEngagement(id: string) {
   }
 
   try {
-    await prisma.engagement.delete({ where: { id: idParsed.data } });
+    const deleted = await db.orm.public.Engagement.where({ id: idParsed.data }).deleteFirst();
+    if (!deleted) throw new Error('Engagement not found');
     revalidatePath('/dashboard/engagements');
     return { success: true };
   } catch (e) {
